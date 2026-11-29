@@ -1,0 +1,8 @@
+saida/
+sim/work/
+sim/transcript
+sim/vetores/
+sim/*.wlf
+sim/*.mpf
+__pycache__/
+octave/*.wav

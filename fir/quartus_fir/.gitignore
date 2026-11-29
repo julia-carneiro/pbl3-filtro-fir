@@ -1,0 +1,14 @@
+db/
+incremental_db/
+output_files/
+*.rpt
+*.summary
+*.smsg
+*.sof
+*.pin
+*.jdi
+*.sld
+*.done
+*.qws
+c5_pin_model_dump.txt
+compile.log
