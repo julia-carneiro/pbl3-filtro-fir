@@ -61,6 +61,11 @@ FONTES_SERVIDOR=(
     address_map_arm.h
     Makefile
     devmem.c
+    fir_arquivo.c fir_arquivo.h
+    fir_bloco.c fir_bloco.h
+    fir_wav.c fir_wav.h
+    fir_fpga.c fir_fpga.h
+    fir_pendrive.c
 )
 
 # ---------------------------------------------------------------------------
@@ -796,6 +801,8 @@ enviar_servidor() {
     # o servidor continua valendo.
     ssh_placa "cd $DIR_REMOTO && make -B devmem" >/dev/null 2>&1 \
         || aviso "nao compilei o devmem na placa (so o roteiro do modulo usa)"
+    ssh_placa "cd $DIR_REMOTO && make -B fir_pendrive" >/dev/null 2>&1 \
+        || aviso "nao compilei o fir_pendrive na placa (o servidor tem o FIR mesmo assim)"
     # A marca so e gravada depois do build dar certo.
     ssh_placa "printf '%s' '$(impressao_fontes)' > $DIR_REMOTO/.fontes.sha256"
     ok "servidor compilado na placa"

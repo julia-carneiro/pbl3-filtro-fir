@@ -49,6 +49,8 @@ TARGET       := morphe_server
 TESTSERVER   := morphe_testserver
 
 HEADERS_PROD := morphe_protocol.h morphe_config.h hps_0.h address_map_arm.h
+FIR_SRC      := fir_arquivo.c fir_bloco.c fir_wav.c fir_fpga.c
+FIR_HEADERS  := fir_arquivo.h fir_bloco.h fir_wav.h fir_fpga.h
 HEADERS_TEST := morphe_protocol.h morphe_config.h
 
 .PHONY: all clean run testserver test info
@@ -65,8 +67,8 @@ all: $(TARGET)
 endif
 
 # Servidor de produção (depende dos headers do hps_0)
-$(TARGET): morphe_server.c $(HEADERS_PROD)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ morphe_server.c $(LDLIBS)
+$(TARGET): morphe_server.c $(FIR_SRC) $(HEADERS_PROD) $(FIR_HEADERS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ morphe_server.c $(FIR_SRC) $(LDLIBS)
 
 # Servidor de teste (sem /dev/mem, sem hps_0 — rodável no PC)
 $(TESTSERVER): morphe_testserver.c $(HEADERS_TEST)
@@ -81,11 +83,19 @@ test: test_wire
 
 # devmem: le/escreve um endereco fisico, como o do busybox (a placa nao
 # tem). Teste isolado do roteiro do modulo, passo A6.
+# fir_pendrive: o fluxo do FIR pela linha de comando, sem o app (ver fir_pendrive.c).
+fir_pendrive: fir_pendrive.c $(FIR_SRC) $(HEADERS_PROD) $(FIR_HEADERS)
+	$(CC) $(CFLAGS) -o $@ fir_pendrive.c $(FIR_SRC) $(LDLIBS)
+
+# a mesma conta em software, para conferir no PC com o projetar_fir.py
+fir_pendrive_pc: fir_pendrive.c fir_arquivo.c fir_bloco.c fir_wav.c
+	$(CC) $(CFLAGS) -DSEM_FPGA -o $@ $^ -lm
+
 devmem: devmem.c
 	$(CC) -O2 -Wall -std=gnu99 -o $@ devmem.c
 
 clean:
-	rm -f *.o $(TARGET) $(TESTSERVER) test_wire devmem morphe_server.s
+	rm -f *.o $(TARGET) $(TESTSERVER) test_wire devmem fir_pendrive fir_pendrive_pc morphe_server.s
 
 run: $(TARGET)
 	sudo ./$(TARGET)

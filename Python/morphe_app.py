@@ -103,7 +103,7 @@ class MorpheMainWindow(tk.Tk):
             ("Aquisição  (ADC da placa)",      self._open_aquisicao),
             ("FFT  (1 sinal → FPGA)",          self._open_fft),
             ("Soma  (a + b → FPGA, exemplo do roteiro)", self._open_soma),
-            ("FIR  (x[n] → FPGA)",                       self._open_fir),
+            ("FIR  (pendrive → FPGA → pendrive)",       self._open_fir),
         ]
         for label, cmd in primary_actions:
             ttk.Button(

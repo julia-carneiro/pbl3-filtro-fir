@@ -6,6 +6,7 @@
 \usepackage[margin=2.3cm]{geometry}
 \usepackage{booktabs}
 \usepackage{tabularx}
+\usepackage{array}
 \usepackage{listings}
 \usepackage{xcolor}
 \usepackage{enumitem}
@@ -17,281 +18,322 @@
 \setlength{\parskip}{7pt}
 \renewcommand{\arraystretch}{1.35}
 \setlist{itemsep=4pt,topsep=4pt}
-\titlespacing*{\section}{0pt}{18pt}{8pt}
+\titlespacing*{\section}{0pt}{20pt}{8pt}
 \titlespacing*{\subsection}{0pt}{14pt}{6pt}
 \lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,upquote=true,
         backgroundcolor=\color{gray!8},frame=none,xleftmargin=6pt,framexleftmargin=6pt,
         aboveskip=8pt,belowskip=8pt,showstringspaces=false}
-\newtcolorbox{nota}{colback=blue!4,colframe=blue!40,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{esperado}{colback=green!4,colframe=green!45!black,boxrule=0.5pt,arc=2pt,
+        left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries\small,title=Resultado esperado}
 \newtcolorbox{cuidado}{colback=red!4,colframe=red!50,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 \newcommand{\cod}[1]{\texttt{#1}}
+\newcommand{\tracos}{\cod{-{}-{}-{}-}}
 
 \begin{document}
 
-{\LARGE\bfseries FIR na DE1-SoC}\\[4pt]
-{\large Teste do hardware na placa e interface para o programa do HPS}
+{\LARGE\bfseries Roteiro: teste do FIR na DE1-SoC}
 
+\vspace{4pt}
+Seis passos, do mais simples ao fluxo completo do problema. Cada um só começa se o
+anterior deu o resultado esperado. Nos comandos, trocar \cod{de1soc-02} e
+\cod{DE-SoC [1-2]} pela placa e pelo cabo usados.
 
-\section{Gravar a placa}
+\begin{tabularx}{\linewidth}{@{}l Y@{}}
+\toprule
+passo & o que prova \\
+\midrule
+0. Preparar & projeto baixado, coeficientes gerados, pendrive pronto \\
+1. Gravar a placa & o bitstream novo sobe e o resto do Morphe (ADC, FFT) continua funcionando \\
+2. Teste do hardware & o \cod{fir\_core} faz a conta certa; memórias, start/done, chaves e display \\
+3. Pendrive & o Linux da placa enxerga o pendrive \\
+4. Fluxo pela linha de comando & pendrive $\to$ FPGA $\to$ pendrive, sem o app, igual bit a bit ao Python \\
+5. Fluxo pelo app do Morphe & o mesmo, disparado pelo botão, com os gráficos \\
+\bottomrule
+\end{tabularx}
 
+\section*{0. Preparar (no PC do laboratório)}
+
+\textbf{0.1.} Baixar o projeto:
 \begin{lstlisting}
 git clone -b modulo-fir https://github.com/julia-carneiro/pbl3-filtro-fir.git
 cd pbl3-filtro-fir
-jtagconfig
 \end{lstlisting}
 
-O \cod{jtagconfig} mostra o nome do cabo da placa, por exemplo \cod{DE-SoC [1-2]}.
-O nome da placa (\cod{de1soc-XX}) aparece no prompt da serial:
-\cod{screen /dev/ttyUSB0 115200} e Enter (sair: Ctrl+A, depois K).
-
+\textbf{0.2.} Gerar os coeficientes e as saídas esperadas das 4 janelas (vão para
+\cod{fir/saida/}):
 \begin{lstlisting}
-./morphe-up.sh --setup-ssh --board de1soc-XX       # so na 1a vez neste PC
-./morphe-up.sh --cable 'DE-SoC [1-2]' --board de1soc-XX --deploy
+cd fir
+for j in retangular hanning hamming blackman; do
+    python3 projetar_fir.py ../SinalRuidoso.wav --janela $j
+done
+cd ..
 \end{lstlisting}
 
-\textbf{Deu certo se:}
-\begin{itemize}
-\item a última linha que o \cod{morphe-up.sh} escreve no terminal é
-      \cod{Todos os 4 testes passaram. Morphe está operacional.}
-\item na placa, os 4 displays da direita (HEX3..HEX0) mostram quatro tracinhos
-      \cod{-{}-{}-{}-}. Quem acende os tracinhos é o hardware novo do FIR: se os
-      displays continuarem apagados, a placa não está com o \cod{.sof} certo.
+\textbf{0.3.} Preparar o pendrive (FAT32). Copiar para a \textbf{raiz} dele:
+\begin{lstlisting}
+SinalRuidoso.wav
+fir/saida/coef_*.hex                      (4 arquivos)
+fir/saida/saida_esperada_q1516_*.txt      (4 arquivos)
+\end{lstlisting}
+
+\begin{esperado}
+Na raiz do pendrive: \cod{SinalRuidoso.wav}, \cod{coef\_retangular.hex},
+\cod{coef\_hanning.hex}, \cod{coef\_hamming.hex}, \cod{coef\_blackman.hex} e as 4
+\cod{saida\_esperada\_q1516\_<janela>.txt}.
+\end{esperado}
+
+\section*{1. Gravar a placa}
+
+\textbf{1.1.} Nome do cabo: \cod{jtagconfig} mostra \cod{1) DE-SoC [1-2]}; o nome é
+\cod{DE-SoC [1-2]}.
+
+\textbf{1.2.} Nome da placa: \cod{screen /dev/ttyUSB0 115200}, Enter, e ler o prompt
+(\cod{root@de1soc-02}). Sair: Ctrl+A e depois K.
+
+\textbf{1.3.} Só na primeira vez neste computador:
+\begin{lstlisting}
+./morphe-up.sh --setup-ssh --board de1soc-02
+\end{lstlisting}
+
+\textbf{1.4.} Gravar e subir o servidor:
+\begin{lstlisting}
+./morphe-up.sh --cable 'DE-SoC [1-2]' --board de1soc-02 --deploy
+\end{lstlisting}
+
+\begin{esperado}
+\begin{itemize}[leftmargin=12pt,topsep=0pt]
+\item Terminal, última linha: \cod{Todos os 4 testes passaram. Morphe está operacional.}
+\item Placa: os 4 displays da direita mostram quatro tracinhos \tracos.
 \end{itemize}
+\end{esperado}
 
-\section{Testar o FIR}
+Os tracinhos só existem no hardware novo do FIR: com os displays apagados, a placa
+não está com o \cod{.sof} certo; repetir o 1.4.
 
-O teste é um script pronto que escreve na memória com o \cod{devmem}, dispara o
-filtro e confere cada resultado sozinho. Dentro da pasta \cod{pbl3-filtro-fir},
-copie o script para a placa e rode:
-
-\begin{lstlisting}
-scp fir/docs/teste_placa/teste_fir.sh root@de1soc-XX:morphe/
-ssh root@de1soc-XX 'cd morphe && sh teste_fir.sh'
-\end{lstlisting}
+\section*{2. Teste do hardware}
 
 \begin{cuidado}
-Não use o \cod{devmem} antes de gravar o \cod{.sof} novo: acessar um endereço sem
-componente trava a placa, que só volta religando.
+Só depois do passo 1: com o bitstream antigo, o teste acessa endereços que não
+existem e a placa trava (só volta religando).
 \end{cuidado}
 
-\subsection*{O que o script faz e o que olhar}
-
-\begin{tabularx}{\linewidth}{@{}l X@{}}
-\toprule
-etapa & o que observar \\
-\midrule
-1. Displays & HEX3..HEX0 mostram, 1\,s cada: \cod{LEnd}, \cod{PrOC}, \cod{GrAv},
-              \cod{Erro}, \cod{FIn}, \cod{-{}-{}-{}-} \\
-2. Chaves   & durante 10\,s imprime o valor das chaves: subir SW0 dá
-              \cod{0x00000001}, SW0+SW2 dá \cod{0x00000005}. O LEDR9 acompanha a SW0 \\
-3. FIR      & filtro de 3 coeficientes $h = 1, 2, 1$ sobre $x = 3, 0, 2, 5, 1$:
-              $y[n] = x[n] + 2x[n-1] + x[n-2]$ dá $y = 3, 6, 5, 9, 13$ \\
-4. FIR de novo & mesmo $x$ com $h = 0{,}5;\ 0{,}5;\ 0{,}5$, esperado
-              $y = 1{,}5;\ 1{,}5;\ 2{,}5;\ 3{,}5;\ 4$. Testa a parte fracionária e
-              se o filtro roda uma segunda vez \\
-\bottomrule
-\end{tabularx}
-
-Saída esperada das etapas 3 e 4:
-
 \begin{lstlisting}
-== 3. FIR: h = 1, 2, 1   x = 3, 0, 2, 5, 1   esperado y = 3, 6, 5, 9, 13
-  done = 1
-  0xC0054000 = 0x00030000  ok
-  0xC0054004 = 0x00060000  ok
-  ...
-==> FIR inteiro: PASSOU
-...
-TUDO CERTO: o FIR funciona na placa (HEX mostra FIn)
+scp fir/docs/teste_placa/teste_fir.sh root@de1soc-02:morphe/
+ssh root@de1soc-02 'cd morphe && sh teste_fir.sh'
 \end{lstlisting}
 
-\textbf{Como ler os valores:} tudo está em Q15.16, ou seja, o número vezes 65536.
-\cod{0x00060000} é 6; \cod{0x00018000} é 1,5. Os 4 primeiros dígitos hex são a parte
-inteira e os 4 últimos a fração.
+Enquanto roda:
 
-\subsection*{Se falhar}
-
-\begin{tabularx}{\linewidth}{@{}l X@{}}
+\begin{tabularx}{\linewidth}{@{}l Y@{}}
 \toprule
-sintoma & causa provável \\
+etapa do script & o que fazer e o que deve acontecer \\
 \midrule
-displays não mudam & a placa não está com o \cod{.sof} novo: rodar o \cod{morphe-up.sh} de novo \\
-\cod{done nao subiu} & olhar os LEDR6..4 (estado do filtro): \cod{010} = preso calculando,
-                       \cod{000} = não recebeu o start \\
-$y$ todo zero & coeficientes ou amostras não foram escritos: \cod{./devmem 0xC0058000} deve dar \cod{0x00010000} \\
-$y$ diferente, mas não zero & guardar a saída inteira do script e mandar para a Júlia \\
-terminal congelou & barramento travado: religar a placa e gravar de novo \\
+1. Displays & só olhar: \cod{LEnd}, \cod{PrOC}, \cod{GrAv}, \cod{Erro}, \cod{FIn},
+              \tracos, 1\,s cada \\
+2. Chaves   & durante 10\,s, subir e descer as chaves: o terminal mostra o valor
+              (SW0: \cod{0x00000001}; SW0 e SW2: \cod{0x00000005}) e o LEDR9 acompanha a
+              SW0. \textbf{Deixar todas para baixo} no fim \\
+3. FIR      & automático: $x = 3, 0, 2, 5, 1$ com $h = 1, 2, 1$ tem de dar
+              $y = 3, 6, 5, 9, 13$ \\
+4. FIR de novo & automático: o mesmo $x$ com $h = 0{,}5$ nos três tem de dar
+              $1{,}5;\ 1{,}5;\ 2{,}5;\ 3{,}5;\ 4$ \\
 \bottomrule
 \end{tabularx}
 
+\begin{esperado}
+\cod{==> FIR inteiro: PASSOU}, \cod{==> FIR com fracao: PASSOU} e, por último,
+\cod{TUDO CERTO: o FIR funciona na placa}. Display em \cod{FIn}.
+\end{esperado}
+
+Os valores vêm em hexadecimal Q15.16 (o número vezes 65536): \cod{0x00060000} = 6,
+\cod{0x00018000} = 1,5.
+
+\section*{3. Pendrive}
+
+Espetar o pendrive numa USB da placa e, na placa (\cod{ssh root@de1soc-02}):
+\begin{lstlisting}
+dmesg | tail
+mkdir -p /mnt/usb
+mount /dev/sda1 /mnt/usb        # se der erro: mount /dev/sda /mnt/usb
+ls -l /mnt/usb
+umount /mnt/usb
+\end{lstlisting}
+
+\begin{esperado}
+\cod{dmesg} com \cod{sda: sda1} (ou só \cod{sda}); o \cod{ls} lista os 9 arquivos do
+0.3, com o \cod{SinalRuidoso.wav} de 1\,411\,244 bytes.
+\end{esperado}
+
+\section*{4. Fluxo pela linha de comando}
+
+O \cod{fir\_pendrive} (compilado na placa pelo \cod{morphe-up.sh}) faz o fluxo do
+problema sem o app: lê as chaves, lê o WAV do pendrive, filtra na FPGA e grava o
+resultado no pendrive.
+
+\textbf{4.1.} Chaves: \textbf{SW0 para cima} (filtro ligado) e SW2..SW1 na janela:
+
+\begin{center}
+\begin{tabular}{cccl}
+\toprule
+SW2 & SW1 & janela & $L$ \\
+\midrule
+baixo & baixo & retangular & 57 \\
+baixo & cima  & hanning    & 197 \\
+cima  & baixo & hamming    & 209 \\
+cima  & cima  & blackman   & 347 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{4.2.} Com a Hamming (SW2 cima, SW1 baixo, SW0 cima), na placa:
+\begin{lstlisting}
+cd ~/morphe
+mount /dev/sda1 /mnt/usb
+./fir_pendrive --placa /mnt/usb/SinalRuidoso.wav /mnt/usb/saida_filtrada.wav \
+               --ref /mnt/usb/saida_esperada_q1516_hamming.txt
+umount /mnt/usb
+\end{lstlisting}
+
+\begin{esperado}
+\begin{itemize}[leftmargin=12pt,topsep=0pt]
+\item Display: \cod{LEnd} $\to$ \cod{PrOC} $\to$ \cod{GrAv} $\to$ \cod{FIn} (alguns segundos).
+\item Terminal: \cod{janela hamming, L = 209, 352800 amostras a 44100 Hz} e, no fim,\\
+      \cod{referencia: 352800 amostras, 0 diferentes ... -> IGUAL BIT A BIT}.
+\item No pendrive aparece o \cod{saida\_filtrada.wav} (dá para ouvir no PC: o chiado agudo some).
+\end{itemize}
+\end{esperado}
+
+\textbf{4.3.} Repetir o 4.2 com as outras janelas, trocando as chaves \textbf{e} o fim
+do nome no \cod{-{}-ref}: \cod{\_retangular.txt}, \cod{\_hanning.txt} ou \cod{\_blackman.txt}.
+Com SW0 para baixo, o filtro desliga: a saída é a própria entrada (sem \cod{-{}-ref}).
+
+\section*{5. Fluxo pelo app do Morphe}
+
+\begin{cuidado}
+Abrir o app \textbf{deste clone} (comando abaixo), não o instalado em
+\cod{/opt/morphe}: o app grava na placa o \cod{.sof} da pasta de onde foi aberto, e o
+de \cod{/opt/morphe} não tem o FIR.
+\end{cuidado}
+
+\textbf{5.1.} Pendrive espetado na placa e \textbf{desmontado} (o servidor monta
+sozinho). Chaves numa janela, com SW0 para cima.
+
+\textbf{5.2.} No PC, dentro do \cod{pbl3-filtro-fir}:
+\begin{lstlisting}
+cd Python && python3 morphe_app.py
+\end{lstlisting}
+
+\textbf{5.3.} No painel de placas, conectar na placa. Abrir
+\textbf{FIR (pendrive → FPGA → pendrive)}. Em \emph{Referência no PC} deve aparecer o
+\cod{SinalRuidoso.wav} do clone. Clicar em \textbf{Processar pendrive}.
+
+\begin{esperado}
+\begin{itemize}[leftmargin=12pt,topsep=0pt]
+\item Display: \cod{LEnd} $\to$ \cod{PrOC} $\to$ \cod{GrAv} $\to$ \cod{FIn}.
+\item Card \emph{Resultado}: a janela das chaves, o $L$, \cod{iguais à referência: 352800 de 352800},
+      \cod{maior diferença: 0 LSB}.
+\item Barra de status: \cod{OK: ... igual, bit a bit, à referência do Python}.
+\item Gráficos: a saída da placa (verde) sobre a referência (tracejada) no tempo; o erro
+      em zero; no espectro, a saída cai bem abaixo da entrada acima de 3700\,Hz.
+\end{itemize}
+\end{esperado}
+
+\textbf{5.4.} Trocar a janela nas chaves e clicar de novo: o $L$ e o espectro mudam,
+e a comparação continua igual bit a bit.
+
 \newpage
-\section{Para o programa do HPS}
+\section*{Se algo der errado}
 
-O \cod{fir\_core} calcula $y[n] = \sum_k h[k]\,x[n-k]$ sobre um bloco que está na
-memória \cod{fir\_x}, com os coeficientes da \cod{fir\_h}, e escreve o resultado na
-\cod{fir\_y}. Todos os valores são \textbf{int32 em Q15.16}, isto é, \cod{round(v * 65536)}.
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{5.4cm} Y@{}}
+\toprule
+o que aconteceu & o que fazer \\
+\midrule
+\cod{morphe-up.sh} não passa nos 4 testes & problema de cabo, placa ou rede: ler a mensagem dele \\
+displays apagados depois do 1.4 & a placa não está com o \cod{.sof} novo: repetir o 1.4 \\
+\cod{falta o ./devmem} (passo 2) & o \cod{-{}-deploy} não compilou o \cod{devmem}: rodar o 1.4 de novo e ler os avisos \\
+\cod{done nao subiu} (passo 2) & LEDR6..LEDR4: \cod{010} = filtro preso calculando; \cod{000} = não recebeu o start \\
+$y$ todo zero (passo 2) & \cod{./devmem 0xC0058000} na placa tem de dar \cod{0x00010000} \\
+$y$ errado, mas não zero & salvar toda a saída do script e mandar para a Júlia \\
+terminal congelou & barramento travado: desligar e ligar a placa, repetir o 1.4 \\
+pendrive não aparece no \cod{dmesg} & outro pendrive (FAT32) ou a outra porta USB \\
+\cod{nao li os coeficientes} & falta o \cod{coef\_<janela>.hex} na raiz do pendrive (passo 0.3) \\
+\cod{-> IGUAL BIT A BIT} não aparece (passo 4) & conferir se as chaves e o \cod{-{}-ref} são da mesma janela \\
+app: \cod{nao montei o pendrive} & pendrive solto, ou montado em outro lugar: \cod{umount} e tentar de novo \\
+app: \cod{FPGA sem o bitstream} ou \cod{sysid} & app aberto do lugar errado (ver o quadro do passo 5) ou placa sem o 1.4 \\
+app: \cod{L = ... mas o projeto padrão ...} & os \cod{coef\_*.hex} do pendrive foram gerados com outro \cod{-{}-fp/-{}-fst} \\
+\bottomrule
+\end{tabularx}
 
-\subsection*{Endereços}
 
-O endereço físico é a base da ponte mais a macro do \cod{C/hps\_0.h}
-(acesso com \cod{mmap} em \cod{/dev/mem}, como no \cod{morphe\_server.c}).
+ewpage
+\section*{Arquivos importantes}
 
-\begin{tabularx}{\linewidth}{@{}l l l X@{}}
+No repositório:
+
+\begin{tabularx}{\linewidth}{@{}l Y@{}}
+\toprule
+caminho & o que é \\
+\midrule
+\cod{Quartus/fir\_core.v}        & o filtro FIR em Verilog \\
+\cod{Quartus/ghrd\_top.v}        & o topo: liga o \cod{fir\_core} às memórias, PIOs, chaves, LEDs e displays \\
+\cod{Quartus/soc\_system.qsys}   & o Platform Designer: memórias \cod{fir\_x/y/h} e PIOs \cod{fir\_*} \\
+\cod{Quartus/output\_files/}     & o \cod{soc\_system\_time\_limited.sof}, que o \cod{morphe-up.sh} e o app gravam \\
+\cod{C/hps\_0.h}                 & os endereços (\cod{FIR\_X\_BASE}, ...), gerado por \cod{Quartus/gen\_hps\_header.py} \\
+\cod{C/morphe\_server.c}         & o servidor do Morphe; o pedido do app cai no \cod{handle\_fir} \\
+\cod{C/fir\_arquivo.c}           & o fluxo: chaves $\to$ WAV $\to$ blocos $\to$ WAV, com o status no display \\
+\cod{C/fir\_fpga.c}              & o acesso à FPGA: \cod{fir\_h}, \cod{fir\_x}, \cod{fir\_y}, start/done, chaves, status \\
+\cod{C/fir\_bloco.c}, \cod{C/fir\_wav.c} & os blocos com histórico (overlap-save) e a leitura/gravação do WAV \\
+\cod{C/fir\_pendrive.c}          & o fluxo pela linha de comando (passo 4) \\
+\cod{C/morphe\_config.h}         & \cod{MORPHE\_FIR\_N\_MAX} e os caminhos do pendrive (\cod{/mnt/usb}, ...) \\
+\cod{Python/fir\_window.py}      & a janela FIR do app (passo 5) \\
+\cod{fir/docs/teste\_placa/teste\_fir.sh} & o script do passo 2 \\
+\cod{fir/projetar\_fir.py}       & os coeficientes e a saída esperada (passo 0.2) \\
+\bottomrule
+\end{tabularx}
+
+Na placa: \cod{\textasciitilde/morphe/} (servidor, \cod{devmem}, \cod{fir\_pendrive},
+\cod{teste\_fir.sh}) e \cod{/mnt/usb/} (o pendrive).
+
+\newpage
+\section*{Anexo: interface do hardware}
+
+O \cod{fir\_core} calcula $y[n] = \sum_k h[k]\,x[n-k]$ sobre um bloco na memória
+\cod{fir\_x}, com os coeficientes da \cod{fir\_h}, e escreve em \cod{fir\_y}. Valores em
+\textbf{int32 Q15.16} (\cod{round(v * 65536)}). Endereço físico = base da ponte + macro
+do \cod{C/hps\_0.h}.
+
+\begin{tabularx}{\linewidth}{@{}l l l Y@{}}
 \toprule
 memória & físico & macro & conteúdo \\
 \midrule
-\cod{fir\_x} & \cod{0xC0050000} & \cod{FIR\_X\_BASE} & entrada, até 4096 amostras (HPS escreve) \\
-\cod{fir\_y} & \cod{0xC0054000} & \cod{FIR\_Y\_BASE} & saída, até 4096 amostras (HPS lê) \\
-\cod{fir\_h} & \cod{0xC0058000} & \cod{FIR\_H\_BASE} & coeficientes $h[0..L-1]$, até 512 (HPS escreve) \\
+\cod{fir\_x} & \cod{0xC0050000} & \cod{FIR\_X\_BASE} & entrada, até 4096 amostras \\
+\cod{fir\_y} & \cod{0xC0054000} & \cod{FIR\_Y\_BASE} & saída, até 4096 amostras \\
+\cod{fir\_h} & \cod{0xC0058000} & \cod{FIR\_H\_BASE} & coeficientes $h[0..L-1]$, até 512 \\
 \bottomrule
 \end{tabularx}
 
 \vspace{6pt}
-\begin{tabularx}{\linewidth}{@{}l l l X@{}}
+\begin{tabularx}{\linewidth}{@{}l l l Y@{}}
 \toprule
 PIO & físico & macro & função \\
 \midrule
-\cod{fir\_start}   & \cod{0xFF200180} & \cod{FIR\_START\_BASE}   & escrever 0 e depois 1 dispara o bloco \\
-\cod{fir\_done}    & \cod{0xFF200190} & \cod{FIR\_DONE\_BASE}    & lê 1 quando terminou; volta a 0 quando o start volta a 0 \\
-\cod{fir\_n\_taps} & \cod{0xFF2001A0} & \cod{FIR\_N\_TAPS\_BASE} & $L$, número de coeficientes \\
-\cod{fir\_n\_out}  & \cod{0xFF2001B0} & \cod{FIR\_N\_OUT\_BASE}  & quantas saídas calcular no bloco \\
-\cod{fir\_sw}      & \cod{0xFF2001C0} & \cod{FIR\_SW\_BASE}      & lê as chaves SW9..SW0 \\
-\cod{fir\_status}  & \cod{0xFF2001D0} & \cod{FIR\_STATUS\_BASE}  & escreve a fase do programa (vai para o display) \\
+\cod{fir\_start}   & \cod{0xFF200180} & \cod{FIR\_START\_BASE}   & 0 e depois 1 dispara o bloco \\
+\cod{fir\_done}    & \cod{0xFF200190} & \cod{FIR\_DONE\_BASE}    & 1 quando terminou; volta a 0 com o start em 0 \\
+\cod{fir\_n\_taps} & \cod{0xFF2001A0} & \cod{FIR\_N\_TAPS\_BASE} & $L$ \\
+\cod{fir\_n\_out}  & \cod{0xFF2001B0} & \cod{FIR\_N\_OUT\_BASE}  & saídas do bloco ($\le 4096 - (L-1)$) \\
+\cod{fir\_sw}      & \cod{0xFF2001C0} & \cod{FIR\_SW\_BASE}      & as chaves SW9..SW0 \\
+\cod{fir\_status}  & \cod{0xFF2001D0} & \cod{FIR\_STATUS\_BASE}  & 0 \tracos, 1 \cod{LEnd}, 2 \cod{PrOC}, 3 \cod{GrAv}, 4 \cod{Erro}, 5 \cod{FIn} \\
 \bottomrule
 \end{tabularx}
 
-\subsection*{Processar o WAV em blocos}
+Cada bloco: \cod{fir\_x[0..L-2]} = as $L-1$ últimas amostras do bloco anterior (zeros
+no primeiro), \cod{fir\_x[L-1..]} = as $n_{out}$ novas; \cod{start} 0 $\to$ 1; esperar
+\cod{done}; ler $n_{out}$ saídas; \cod{start} = 0. LEDs: LEDR6..4 estado do filtro,
+LEDR7 done, LEDR8 start, LEDR9 SW0.
 
-Cada bloco carrega junto as $L-1$ últimas amostras do bloco anterior
-(\emph{overlap-save}), para que a primeira saída do bloco tenha o histórico de que precisa:
-
-\begin{center}
-\begin{tabular}{|c|c|}
-\hline
-\cod{fir\_x[0 .. L-2]} & \cod{fir\_x[L-1 .. L-2+n\_out]} \\
-$L-1$ amostras do bloco anterior (zeros no 1º) & $n_{out}$ amostras novas \\
-\hline
-\end{tabular}
-\end{center}
-
-\begin{enumerate}
-\item Uma vez: escrever $h[0..L-1]$ na \cod{fir\_h} e $L$ no \cod{fir\_n\_taps}.
-\item Para cada bloco: preencher a \cod{fir\_x} como acima, com
-      $n_{out} \le 4096 - (L-1)$ (Hamming: até 3888), e escrever $n_{out}$ no \cod{fir\_n\_out}.
-\item \cod{start = 0}, \cod{start = 1}, esperar \cod{done == 1} (bloco cheio da Hamming: $\approx 17$\,ms).
-\item Ler $y[0..n_{out}-1]$ da \cod{fir\_y} e voltar \cod{start = 0}.
-\end{enumerate}
-
-\subsection*{Chaves e display (combinado com o hardware)}
-
-\begin{tabularx}{\linewidth}{@{}l X @{\hspace{1cm}} l l@{}}
-\toprule
-chave & significado & \cod{fir\_status} & display \\
-\midrule
-SW0      & 1 = filtro ligado        & 0 & \cod{-{}-{}-{}-} parado \\
-SW2..SW1 & 00 = Retangular ($L = 57$)  & 1 & \cod{LEnd} lendo \\
-         & 01 = Hanning ($L = 197$)    & 2 & \cod{PrOC} processando \\
-         & 10 = Hamming ($L = 209$)    & 3 & \cod{GrAv} gravando \\
-         & 11 = Blackman ($L = 347$)   & 4 & \cod{Erro} \\
-         &                            & 5 & \cod{FIn} concluído \\
-\bottomrule
-\end{tabularx}
-
-Os LEDs são ligados direto no hardware: LEDR6..4 = estado interno do filtro,
-LEDR7 = done, LEDR8 = start, LEDR9 = SW0.
-
-\subsection*{Arquivos de apoio}
-
-\begin{itemize}
-\item \textbf{Coeficientes:} \cod{fir/saida/coef\_<janela>.hex}, um int32 por linha em hex.
-      São gerados dentro de \cod{fir/} por
-      \cod{python projetar\_fir.py ../SinalRuidoso.wav -{}-janela hamming}.
-\item \textbf{WAV:} cabeçalho de 44 bytes, float de 32 bits, mono, 44100\,Hz,
-      352\,800 amostras. Os valores vão até $\approx 185$, \textbf{não} estão entre $-1$ e $1$.
-      Cabem em Q15.16; não normalizar.
-\item \textbf{Referência:} \cod{fir/saida/saida\_esperada\_q1516\_<janela>.txt} é a
-      saída exata do hardware, um int32 por linha, já sem o atraso do filtro
-      ($D = (L-1)/2$ amostras). Para comparar bit a bit: colocar $D$ zeros no fim da
-      entrada e descartar as $D$ primeiras saídas.
-\end{itemize}
-
-\section{Trocar os coeficientes}
-
-A FPGA faz sempre a mesma conta: multiplica o que está na \cod{fir\_h} pelo que
-está na \cod{fir\_x} e soma. Ela não sabe o que é janela nem frequência de corte.
-\textbf{Trocar o filtro é escrever outros números na \cod{fir\_h}} (e o novo $L$ no
-\cod{fir\_n\_taps}); não precisa recompilar o Quartus. A etapa 4 do teste faz
-exatamente isso.
-
-\begin{tabularx}{\linewidth}{@{}l l X@{}}
-\toprule
-passo & onde & situação \\
-\midrule
-calcular os $h[k]$ & \cod{fir/projetar\_fir.py}, no PC & pronto: gera \cod{coef\_<janela>.hex} \\
-guardar e filtrar & FPGA (\cod{fir\_h}, \cod{fir\_core}) & pronto: qualquer $h$ com até 512 coeficientes \\
-levar o \cod{.hex} à \cod{fir\_h} & programa C no HPS & \textbf{falta} \\
-\bottomrule
-\end{tabularx}
-
-Para comparar outra frequência de corte: gerar os coeficientes com outra
-especificação (\cod{python projetar\_fir.py ../SinalRuidoso.wav -{}-fp 2500 -{}-fst 3200 -{}-janela hamming})
-e carregar o \cod{.hex} novo. O número de linhas do arquivo é o $L$.
-
-\textbf{Por que o app do Morphe hoje devolveria zeros:} o \cod{handle\_fir} do
-\cod{morphe\_server.c} e a janela FIR do app foram escritos quando o plano era deixar
-os coeficientes fixos dentro do Verilog. Eles não escrevem \cod{fir\_h},
-\cod{fir\_n\_taps} nem \cod{fir\_n\_out}, e a \cod{fir\_h} fica zerada. O
-\cod{MORPHE\_FIR\_N\_MAX} (C) e o \cod{FIR\_N\_MAX} (Python) já foram corrigidos de 1024
-para 4096, o tamanho da \cod{fir\_x}.
-
-\section{Os dois jeitos de usar o FIR}
-
-Os dois usam a mesma rotina de bloco da parte 3; muda só de onde vem o sinal e
-para onde vai o resultado.
-
-\subsection*{A. Pelo app do Morphe (para testar e comparar)}
-
-O app já abre WAV (tipo de sinal \emph{Arquivo}) e já tem a janela FIR, que manda o
-sinal pela rede ao \cod{morphe\_server.c} e compara a resposta com o NumPy. Falta:
-
-\begin{enumerate}
-\item \textbf{Protocolo:} o pedido FIR passa a levar os coeficientes depois das amostras,
-      usando o campo \cod{n\_h} do cabeçalho, que hoje vai 0
-      (\cod{build\_fir\_request} em \cod{Python/morphe\_protocol.py}).
-\item \textbf{Servidor} (\cod{handle\_fir}): roda \textbf{um} bloco por pedido. Recebe $x$
-      (até 4096, já com as $L-1$ de histórico na frente) e $h$, escreve $h$ na
-      \cod{fir\_h}, $L$ no \cod{fir\_n\_taps} e $n_{out} = n_x - (L-1)$ no
-      \cod{fir\_n\_out}, dispara e devolve as $n_{out}$ saídas.
-\item \textbf{App} (\cod{Python/fir\_window.py}): escolher o arquivo de coeficientes no lugar
-      de \cod{FIR\_COEFS = (0.25, ...)}; para o WAV inteiro, cortar em blocos com o
-      histórico (como o \cod{blocos.py} do app já faz para a FFT), mandar um pedido por
-      bloco e juntar as saídas; usar os mesmos $h$ na referência do NumPy.
-\end{enumerate}
-
-\subsection*{B. Pelo pendrive (o que o problema pede)}
-
-Um programa C rodando no Linux da placa, sem o app:
-
-\begin{lstlisting}
-dmesg | tail                    # ao espetar o pendrive: aparece sda1
-mkdir -p /mnt/usb && mount /dev/sda1 /mnt/usb
-./fir_pendrive /mnt/usb/SinalRuidoso.wav /mnt/usb/saida_filtrada.wav   # a escrever
-umount /mnt/usb                 # antes de tirar o pendrive
-\end{lstlisting}
-
-O que o programa faz, na ordem (status no display entre parênteses):
-\begin{enumerate}
-\item Lê \cod{fir\_sw}: SW0 = 0, copia a entrada para a saída; senão SW2..1 escolhe a janela.
-\item (\cod{LEnd}) Lê o WAV: confere o cabeçalho, carrega as 352\,800 amostras float e converte
-      para Q15.16. Carrega o \cod{coef\_<janela>.hex} (no pendrive ou junto do programa).
-\item (\cod{PrOC}) Escreve $h$ e $L$ uma vez e processa os blocos (parte 3).
-\item (\cod{GrAv}) Converte $y$ de volta para float (\cod{y / 65536.0}) e grava
-      \cod{saida\_filtrada.wav} com o mesmo cabeçalho da entrada.
-\item (\cod{FIn}) Fim; qualquer falha (arquivo, formato, timeout do \cod{done}) mostra \cod{Erro}.
-\end{enumerate}
-
-O acesso às memórias e aos PIOs é o mesmo do \cod{morphe\_server.c}
-(\cod{mmap} de \cod{/dev/mem} nas duas pontes); a rotina de bloco pode ser
-compartilhada entre o servidor e este programa.
+\textbf{Pedido do app (opcode 6, FIR):} só o cabeçalho. \textbf{Resposta:}
+$n_{out}$ = 352\,800, \cod{extra} = \cod{ligado<<24 | janela<<16 | L}, e o $y$ em
+int32 Q15.16.
 
 \end{document}

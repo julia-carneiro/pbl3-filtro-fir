@@ -28,6 +28,12 @@
  *               Q15.16). n_x == n_h, de 1 a MORPHE_SOMA_N_MAX. A
  *               resposta traz n_x amostras de y = a + b (int32 Q15.16),
  *               saturada em 32 bits.
+ *   FIR      -> sem payload: o sinal e o SinalRuidoso.wav do pendrive na placa.
+ *               O servidor le as chaves (SW0 liga, SW2..1 a janela), filtra
+ *               no fir_core.v e grava saida_filtrada.wav no pendrive. A
+ *               resposta traz n_out amostras de y (int32 Q15.16) e
+ *               extra = ligado << 24 | janela << 16 | L, com janela 0..3 =
+ *               retangular, hanning, hamming, blackman.
  *   ADC_CONTINUO -> igual ao ADC, mas n_x = total de amostras sem o limite
  *               da RAM (0 = ate o cliente parar). A resposta e diferente:
  *               o cabecalho (status OK, n_out = 0, extra = divisor) e depois

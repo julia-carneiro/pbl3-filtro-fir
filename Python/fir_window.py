@@ -1,28 +1,24 @@
 """
-fir_window.py -- janela do FIR: y[n] = soma_k h[k] * x[n-k] calculada na FPGA.
+fir_window.py -- janela do FIR: o fluxo do Problema 03 disparado pelo app.
 
-Adaptada da soma_window.py, o modulo de exemplo do roteiro "Como criar um
-modulo no Quartus e liga-lo ao Morphe" (docs/roteiro-modulo). Reaproveita o
-mesmo que ela:
+O botao manda o pedido FIR (sem payload). Na placa, o servidor le o
+SinalRuidoso.wav do pendrive, escolhe a janela pelas chaves (SW0 liga, SW2..SW1
+a janela), filtra em blocos no fir_core.v, grava o saida_filtrada.wav no
+pendrive e devolve o y em Q15.16.
 
-  - o sinal vem do SignalPanel, o mesmo de todas as janelas;
-  - o desenho e o _stem_signal da janela da FFT;
-  - a placa e a do painel "Placas do laboratorio" (master.tcp_panel);
-  - o pedido vai em uma thread, para a janela nao congelar esperando a rede.
-
-A diferenca em relacao a soma e que o FIR tem UM operando: os coeficientes
-h[k] estao no proprio fir.v, nao vao no payload. Por isso ha um SignalPanel so
-(o x[n]) e o n_h do cabecalho do protocolo nao e usado.
-
-A referencia e a mesma conta em ponto fixo no NumPy, com o mesmo truncamento e
-a mesma saturacao do fir.v: a comparacao com a FPGA tem de dar igualdade BIT A
-BIT.
+Aqui, com o mesmo WAV aberto no PC, a janela calcula a referencia com a mesma
+conta do projetar_fir.py (fir/fir_comum.py) e mostra: entrada, saida da placa e
+referencia no tempo; o erro em LSB; os espectros antes e depois do filtro. A
+comparacao tem de dar igual bit a bit.
 """
 from __future__ import annotations
 
+import os
+import sys
 import threading
+import time
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 from typing import Optional
 
 import numpy as np
@@ -34,88 +30,60 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 import dsp_core as dsp
 import morphe_theme as theme
-from fft_window import _stem_signal
-from morphe_config import FIR_N_MAX
 from morphe_protocol import build_fir_request, decode_fir_response
 from plot_toolbar import PlotToolbar
-from signal_panel import SignalPanel
 
-# Q15.16: o inteiro de 32 bits guardado e o valor vezes 2^16.
-Q1516_FRAC = 16
-Q1516_ESCALA = 1 << Q1516_FRAC
-Q1516_MIN = -(1 << 31)
-Q1516_MAX = (1 << 31) - 1
+_RAIZ = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.join(_RAIZ, "fir"))
+from fir_comum import (comprimento, filtrar_q1516, ler_wav, passa_baixas,  # noqa: E402
+                       para_q1516, de_q1516, welch)
 
-# ======================================================================
-# OS COEFICIENTES PRECISAM SER OS MESMOS QUE ESTAO NO fir.v.
-#
-# Eles nao viajam no protocolo: quem filtra e o hardware, com os h[k] que
-# foram compilados no bitstream. Esta tupla existe so para a REFERENCIA do
-# NumPy. Se ela nao bater com o Verilog, a comparacao bit a bit acusa
-# diferenca mesmo com a FPGA certa -- e o erro parece ser do hardware.
-#
-# O valor abaixo e o exemplo: media movel de 4 pontos (h[k] = 1/4), que em
-# Q15.16 da 16384 em cada tap, exato, sem erro de arredondamento.
-# ======================================================================
-FIR_COEFS = (0.25, 0.25, 0.25, 0.25)
+# A especificacao com que os coef_*.hex do pendrive foram gerados (os padroes
+# do projetar_fir.py). Outra especificacao -> a referencia muda junto.
+FP_HZ = 3000.0
+FST_HZ = 3700.0
+
+ZOOM_S = (1.0, 1.05)     # trecho mostrado no tempo; a barra de ferramentas da zoom/pan
 
 
-def para_q1516(x: np.ndarray) -> np.ndarray:
-    """Valores reais -> inteiros Q15.16 (arredonda e satura em 32 bits)."""
-    q = np.round(np.asarray(x, dtype=np.float64) * Q1516_ESCALA)
-    return np.clip(q, Q1516_MIN, Q1516_MAX).astype(np.int64)
-
-
-def de_q1516(q: np.ndarray) -> np.ndarray:
-    """Inteiros Q15.16 -> valores reais."""
-    return np.asarray(q, dtype=np.float64) / Q1516_ESCALA
-
-
-def fir_referencia(x_q: np.ndarray, coefs=FIR_COEFS) -> np.ndarray:
-    """A conta do fir.v em NumPy.
-
-    y[n] = soma_k h[k] * x[n-k], com x[n] = 0 para n < 0 -- o fir.v zera a
-    linha de atraso na borda de subida do start, entao a saida comeca no
-    transitorio, igual aqui.
-
-    O produto de dois Q15.16 e um Q31.32: o deslocamento de 16 bits a direita
-    traz de volta para Q15.16. O acumulador e de 64 bits e a saturacao
-    acontece so no fim.
-
-    SE O SEU fir.v FOR DIFERENTE, a mudanca e aqui, e so aqui:
-      - arredonda em vez de truncar  -> somar (1 << (Q1516_FRAC - 1)) antes do >>
-      - satura a cada produto        -> clipar dentro de um laco por tap
-      - acumulador mais estreito     -> clipar na largura dele a cada soma
-    O deslocamento de inteiro com sinal no NumPy e aritmetico (arredonda para
-    baixo), o mesmo que o >>> do Verilog em signed.
-    """
-    x = np.asarray(x_q, dtype=np.int64)
-    h = para_q1516(np.asarray(coefs, dtype=np.float64))
-    if x.size == 0:
-        return x.copy()
-    acc = np.convolve(x, h)[: x.size]          # Q31.32, em 64 bits
-    y = acc >> Q1516_FRAC                      # volta a Q15.16, truncando
-    return np.clip(y, Q1516_MIN, Q1516_MAX)
+def referencia(x: np.ndarray, fs: int, janela: str, ligado: bool) -> tuple[np.ndarray, int]:
+    """A saida que o hardware tem de dar (Q15.16) e o L do projeto, com o
+    atraso de grupo compensado, como o saida_esperada do projetar_fir.py."""
+    xq = para_q1516(x)
+    if not ligado:
+        return xq, 0
+    df_n = (FST_HZ - FP_HZ) / fs
+    fc_n = (FP_HZ + (FST_HZ - FP_HZ) / 2) / fs
+    N = comprimento(janela, df_n)
+    hq = para_q1516(passa_baixas(fc_n, N, janela))
+    D = (N - 1) // 2
+    xz = np.concatenate([xq, np.zeros(D, dtype=np.int64)])
+    return filtrar_q1516(xz, hq)[D:D + x.size], N
 
 
 class FirWindow(tk.Toplevel):
     def __init__(self, master):
         super().__init__(master)
-        self.title("Morphe — FIR via FPGA")
-        self.geometry("1240x820")
+        self.title("Morphe — FIR: pendrive → FPGA → pendrive")
+        self.geometry("1280x860")
         self.configure(bg=theme.COLORS["bg"])
         theme.setup_styles(self)
 
-        self.x_sig: Optional[dsp.Signal] = None
-        self.y_sig: Optional[dsp.Signal] = None
-        self.ref_sig: Optional[dsp.Signal] = None
+        padrao = os.path.join(_RAIZ, "SinalRuidoso.wav")
+        self.var_wav = tk.StringVar(value=padrao if os.path.exists(padrao) else "")
+        self.var_res = tk.StringVar(value="—")
+        self.x: Optional[np.ndarray] = None
+        self.fs = 0
+        self.y_q: Optional[np.ndarray] = None
+        self.ref_q: Optional[np.ndarray] = None
 
-        self.status = tk.StringVar(value="Gere x[n] e clique em Filtrar na FPGA.")
+        self.status = tk.StringVar(value="Espete o pendrive na placa, escolha a janela nas "
+                                         "chaves e clique em Processar pendrive.")
         theme.make_status_bar(self, self.status).pack(side="bottom", fill="x")
 
         root = ttk.Frame(self, style="Main.TFrame", padding=12)
         root.pack(fill="both", expand=True)
-        lado = ttk.Frame(root, style="Main.TFrame")
+        lado = ttk.Frame(root, style="Main.TFrame", width=320)
         lado.pack(side="left", fill="y", padx=(0, 12))
         self._build_sidebar(lado)
         area = ttk.Frame(root, style="Main.TFrame")
@@ -124,95 +92,151 @@ class FirWindow(tk.Toplevel):
         self._redraw()
 
     # ------------------------------------------------------------------
-    def _build_sidebar(self, parent):
-        self.x_panel = SignalPanel(parent, title="Sinal x[n]", on_generate=self._on_gen_x,
-                                   default_N=64, default_type="Senóide", max_N=FIR_N_MAX)
-        self.x_panel.pack(fill="x")
+    def _card(self, parent, titulo):
+        c = ttk.LabelFrame(parent, text=f" {titulo} ", style="Card.TLabelframe",
+                           padding=(14, 12, 14, 14))
+        c.pack(fill="x", pady=(0, 12))
+        return c
 
-        op = ttk.LabelFrame(parent, text=" Operação ", style="Card.TLabelframe",
-                            padding=(14, 12, 14, 14))
-        op.pack(fill="x", pady=(12, 0))
-        h_txt = ", ".join(f"{c:g}" for c in FIR_COEFS)
-        ttk.Label(op, style="SectionHint.TLabel", wraplength=300, justify="left",
-                  text=f"Até {FIR_N_MAX} amostras, em Q15.16. Os coeficientes estão "
-                       f"no fir.v e não são enviados:\nh = [{h_txt}]  "
-                       f"({len(FIR_COEFS)} taps).").pack(anchor="w", pady=(0, 8))
-        self.btn = ttk.Button(op, text="Filtrar na FPGA", style="Primary.TButton",
-                              command=self._on_filtrar)
+    def _hint(self, parent, texto):
+        ttk.Label(parent, style="SectionHint.TLabel", wraplength=290, justify="left",
+                  text=texto).pack(anchor="w", pady=(0, 8))
+
+    def _build_sidebar(self, parent):
+        placa = self._card(parent, "Na placa")
+        self._hint(placa, "No pendrive: SinalRuidoso.wav e os coef_<janela>.hex.\n"
+                          "SW0 liga o filtro. SW2..SW1 escolhem a janela:\n"
+                          "00 retangular · 01 hanning · 10 hamming · 11 blackman.\n"
+                          "A placa grava saida_filtrada.wav no pendrive.")
+        self.btn = ttk.Button(placa, text="Processar pendrive", style="Primary.TButton",
+                              command=self._on_processar)
         self.btn.pack(fill="x")
 
+        pc = self._card(parent, "Referência no PC")
+        self._hint(pc, "O mesmo WAV que está no pendrive. A referência usa a conta do "
+                       f"projetar_fir.py (fp = {FP_HZ:.0f} Hz, fst = {FST_HZ:.0f} Hz).")
+        ttk.Label(pc, textvariable=self.var_wav, style="SectionHint.TLabel",
+                  wraplength=290, justify="left").pack(anchor="w", pady=(0, 6))
+        ttk.Button(pc, text="Escolher WAV…", command=self._on_escolher).pack(fill="x")
+
+        res = self._card(parent, "Resultado")
+        ttk.Label(res, textvariable=self.var_res, justify="left",
+                  wraplength=290).pack(anchor="w")
+
     def _build_plots(self, parent):
-        self.fig = Figure(figsize=(7, 8), dpi=100)
+        self.fig = Figure(figsize=(8, 8.4), dpi=100)
         self.fig.patch.set_facecolor(theme.COLORS["bg"])
-        self.ax_x = self.fig.add_subplot(311)
-        self.ax_y = self.fig.add_subplot(312)
-        self.ax_ref = self.fig.add_subplot(313)
+        self.ax_t = self.fig.add_subplot(311)
+        self.ax_e = self.fig.add_subplot(312)
+        self.ax_f = self.fig.add_subplot(313)
         self.canvas = FigureCanvasTkAgg(self.fig, master=parent)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
         self.toolbar = PlotToolbar(self.canvas)
 
     def _redraw(self):
-        _stem_signal(self.ax_x, self.x_sig, "x[n]", dsp.COLOR_X)
-        _stem_signal(self.ax_y, self.y_sig, "y[n] = FIR(x[n])  (FPGA)", dsp.COLOR_Y)
-        _stem_signal(self.ax_ref, self.ref_sig, "y[n] de referência (NumPy, ponto fixo)",
-                     dsp.COLOR_X)
+        for ax in (self.ax_t, self.ax_e, self.ax_f):
+            ax.clear()
+            ax.grid(alpha=0.3)
+        self.ax_t.set_title("Tempo: entrada, saída da placa e referência", fontsize=10)
+        self.ax_e.set_title("Erro: placa − referência (LSB de Q15.16)", fontsize=10)
+        self.ax_f.set_title("Espectro (Welch): antes e depois do filtro", fontsize=10)
+
+        if self.x is not None and self.y_q is not None:
+            t = np.arange(self.x.size) / self.fs
+            self.ax_t.plot(t, self.x, color=dsp.COLOR_X, lw=0.8, alpha=0.5, label="entrada x")
+            self.ax_t.plot(t, de_q1516(self.ref_q), color="k", lw=1.4, ls="--",
+                           label="referência (Python)")
+            self.ax_t.plot(t, de_q1516(self.y_q), color=dsp.COLOR_Y, lw=0.9, label="saída da placa")
+            self.ax_t.set_xlim(*ZOOM_S)
+            trecho = self.x[int(ZOOM_S[0] * self.fs):int(ZOOM_S[1] * self.fs)]
+            if trecho.size:
+                m = 1.1 * float(np.max(np.abs(trecho)))
+                self.ax_t.set_ylim(-m, m)
+            self.ax_t.set_xlabel("t (s)")
+            self.ax_t.legend(fontsize=8, loc="upper right")
+
+            self.ax_e.plot(t, (self.y_q - self.ref_q).astype(float), color="tab:red", lw=0.8)
+            self.ax_e.set_xlabel("t (s)")
+
+            f, Px = welch(self.x, self.fs)
+            _, Py = welch(de_q1516(self.y_q), self.fs)
+            self.ax_f.plot(f, 10 * np.log10(Px + 1e-30), color=dsp.COLOR_X, lw=0.9, label="entrada")
+            self.ax_f.plot(f, 10 * np.log10(Py + 1e-30), color=dsp.COLOR_Y, lw=0.9, label="saída da placa")
+            for fr, cor in ((FP_HZ, "g"), (FST_HZ, "r")):
+                self.ax_f.axvline(fr, color=cor, ls="--", lw=0.8)
+            self.ax_f.set_xlim(0, min(12000, self.fs / 2))
+            self.ax_f.set_xlabel("f (Hz)")
+            self.ax_f.set_ylabel("dB")
+            self.ax_f.legend(fontsize=8, loc="upper right")
+
         self.fig.tight_layout()
         self.canvas.draw_idle()
 
     # ------------------------------------------------------------------
-    def _on_gen_x(self, panel: SignalPanel):
-        try:
-            self.x_sig = panel.build()
-            self._redraw()
-        except Exception as e:
-            messagebox.showerror("Erro em x[n]", str(e))
+    def _on_escolher(self):
+        caminho = filedialog.askopenfilename(parent=self, title="WAV de entrada",
+                                             filetypes=[("Áudio WAV", "*.wav")])
+        if caminho:
+            self.var_wav.set(caminho)
 
-    def _on_filtrar(self):
-        if self.x_sig is None:
-            messagebox.showwarning("Atenção", "Gere x[n] antes.")
+    def _on_processar(self):
+        caminho = self.var_wav.get()
+        try:
+            x, fs = ler_wav(caminho)
+        except Exception as e:
+            messagebox.showerror("WAV no PC", f"Não li o WAV de referência:\n{e}")
             return
         try:
             client = self.master.tcp_panel.make_client()
         except Exception as e:
             messagebox.showerror("Configuração", str(e))
             return
-
-        x_q = para_q1516(self.x_sig.x)
-        n = int(x_q.size)
-        n0 = int(self.x_sig.n[0]) if self.x_sig.n.size else 0
+        client.timeout = max(client.timeout, 60.0)   # a placa leva alguns segundos
 
         self.btn.config(state="disabled")
-        self.status.set(f"Enviando {n} amostras de x à FPGA...")
+        self.status.set("Processando na placa: lendo o pendrive, filtrando na FPGA e gravando...")
 
         def worker():
+            t0 = time.monotonic()
             try:
-                resp = client.request(build_fir_request(x_q))
-                y_q = decode_fir_response(resp)
-                self.after(0, lambda: self._on_resultado(y_q, x_q, n0))
+                y_q, info = decode_fir_response(client.request(build_fir_request()))
+                dt = time.monotonic() - t0
+                self.after(0, lambda: self._on_resultado(x, fs, y_q, info, dt))
             except Exception as e:
                 self.after(0, lambda err=e: self._on_erro(err))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_resultado(self, y_q, x_q, n0):
-        ref = fir_referencia(x_q)
-        iguais = int(np.sum(y_q == ref))
-        n = y_q.size
-        idx = np.arange(n) + n0
-        self.y_sig = dsp.Signal(n=idx, x=de_q1516(y_q),
-                                description=f"{n} amostras, Q15.16")
-        self.ref_sig = dsp.Signal(n=idx, x=de_q1516(ref),
-                                  description=f"{len(FIR_COEFS)} taps, Q15.16")
-        self._redraw()
+    def _on_resultado(self, x, fs, y_q, info, dt):
         self.btn.config(state="normal")
-        if iguais == n:
-            self.status.set(f"OK: as {n} amostras da FPGA são iguais, bit a bit, "
-                            "ao FIR em ponto fixo feito no NumPy.")
+        if y_q.size != x.size:
+            self._on_erro(RuntimeError(
+                f"a placa devolveu {y_q.size} amostras e o WAV do PC tem {x.size}: "
+                "não é o mesmo arquivo do pendrive?"))
+            return
+        ref_q, N = referencia(x, fs, info["janela"], info["ligado"])
+        self.x, self.fs, self.y_q, self.ref_q = x, fs, y_q, ref_q
+
+        dif = np.abs(y_q - ref_q)
+        iguais = int(np.sum(dif == 0))
+        filtro = (f"janela {info['janela']}, L = {info['L']}" if info["ligado"]
+                  else "filtro desligado (SW0 = 0)")
+        self.var_res.set(f"{filtro}\n{y_q.size} amostras a {fs} Hz\n"
+                         f"iguais à referência: {iguais} de {y_q.size}\n"
+                         f"maior diferença: {int(dif.max())} LSB\n"
+                         f"tempo total (rede + placa): {dt:.1f} s")
+        self._redraw()
+
+        if info["ligado"] and info["L"] != N:
+            self.status.set(f"ATENÇÃO: a placa usou L = {info['L']}, mas o projeto padrão da janela "
+                            f"{info['janela']} tem L = {N}: os coef_*.hex do pendrive são de outra "
+                            "especificação.")
+        elif iguais == y_q.size:
+            self.status.set(f"OK: {filtro}. A saída da placa é igual, bit a bit, à referência do "
+                            "Python. saida_filtrada.wav gravado no pendrive.")
         else:
-            pior = int(np.max(np.abs(y_q.astype(np.int64) - ref))) if n else 0
-            self.status.set(f"ATENÇÃO: só {iguais} de {n} amostras iguais à referência "
-                            f"(maior diferença: {pior} LSB). Confira se os h[k] desta "
-                            "janela são os do fir.v.")
+            self.status.set(f"ATENÇÃO: só {iguais} de {y_q.size} amostras iguais à referência "
+                            f"(maior diferença: {int(dif.max())} LSB).")
 
     def _on_erro(self, err: Exception):
         self.btn.config(state="normal")

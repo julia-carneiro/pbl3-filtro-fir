@@ -22,8 +22,7 @@ Payload:
     FFT   -> n_x int32 Q15.8 de x   (n_x = 1024, o tamanho do hardware)
     ADC   -> nenhum
     SOMA  -> n_x int32 Q15.16 de a, seguidos de n_h int32 Q15.16 de b
-    FIR   -> n_x int32 Q15.16 de x; n_h = 0, porque os coeficientes h[k] estao
-             no fir.v e nao viajam no protocolo
+    FIR   -> nenhum: o sinal e o SinalRuidoso.wav do pendrive espetado na placa
 
 Formato da RESPOSTA
 -------------------
@@ -41,7 +40,8 @@ Payload:
              (o campo dtype da resposta FFT será sempre 2=float32)
     ADC   -> n_out codigos int32 do conversor (ver aquisicao.py)
     SOMA  -> n_out int32 Q15.16 de y = a + b
-    FIR   -> n_out int32 Q15.16 de y = FIR(x)
+    FIR   -> n_out int32 Q15.16 de y (o WAV do pendrive filtrado na FPGA);
+             extra = ligado << 24 | janela << 16 | L, janela pelas chaves
 
 Em erro (status != 0) o payload é a mensagem UTF-8 do erro (n_out = número de bytes).
 """
@@ -66,7 +66,7 @@ OP_PING = 3   # descoberta de servico
 OP_ADC  = 7   # captura do LTC2308 (adc_captura.v); n_h = divisor, flags = config
 OP_ADC_CONTINUO = 8   # a mesma, sem limite de tamanho: resposta em blocos
 OP_SOMA = 9   # y = a + b (soma.v), modulo de exemplo do roteiro
-OP_FIR = 6    # y = FIR(x) (fir.v), um operando: os h[k] ficam no Verilog
+OP_FIR = 6    # filtra o WAV do pendrive na placa (fir_core.v)
 
 # Estes numeros sao uma copia da tabela do morphe_protocol.h do servidor, e
 # nada confere as duas em tempo de execucao. Mudar um lado sem o outro faz o
@@ -275,39 +275,30 @@ def decode_soma_response(resp: Response) -> np.ndarray:
     return np.frombuffer(resp.payload, dtype=be, count=resp.n_out).astype(np.int64)
 
 
-def build_fir_request(x_q: np.ndarray) -> bytes:
-    """Pedido do FIR: cabecalho com n_x = len(x) e n_h = 0, depois as amostras
-    de x. x ja em Q15.16 (inteiros), de 1 a FIR_N_MAX amostras.
-
-    O FIR tem UM operando: os coeficientes h[k] estao no fir.v e nao vao no
-    payload -- por isso nao ha segundo array e o n_h do cabecalho vai zero.
-
-    O servidor tambem recusa tamanho fora da faixa (BAD_SIZE), mas conferir
-    aqui evita mandar o payload inteiro pela rede para receber a recusa.
-    """
-    # Importacao tardia, no mesmo espirito da de dsp_core: nao arrasta o
-    # morphe_config para quem so usa o cliente TCP.
-    from morphe_config import FIR_N_MAX
-
-    if not 1 <= len(x_q) <= FIR_N_MAX:
-        raise ValueError(
-            f"FIR: x precisa ter de 1 a {FIR_N_MAX} amostras, veio {len(x_q)}")
-    hdr = struct.pack(
-        ">IHHHHII",
-        MAGIC_REQ, VERSION, OP_FIR, DTYPE_INT32, 0,
-        len(x_q), 0,
-    )
-    return hdr + pack_samples(x_q, DTYPE_INT32)
+JANELAS_FIR = ("retangular", "hanning", "hamming", "blackman")   # indice = SW2..SW1
 
 
-def decode_fir_response(resp: Response) -> np.ndarray:
-    """y = FIR(x) em Q15.16 (inteiros), como a placa devolveu."""
+def build_fir_request() -> bytes:
+    """Pedido do FIR: so o cabecalho. A placa le o SinalRuidoso.wav do
+    pendrive, escolhe a janela pelas chaves, filtra no fir_core.v e grava o
+    saida_filtrada.wav no pendrive."""
+    return struct.pack(">IHHHHII", MAGIC_REQ, VERSION, OP_FIR, DTYPE_INT32, 0, 0, 0)
+
+
+def decode_fir_response(resp: Response) -> tuple[np.ndarray, dict]:
+    """(y em Q15.16 como a placa devolveu, {ligado, janela, L})."""
     if not resp.ok:
         raise RuntimeError(f"erro do servidor: {resp.payload.decode('utf-8', 'replace')}")
     if resp.opcode != OP_FIR:
         raise ValueError(f"esperado opcode FIR, veio {resp.opcode}")
     be = _np_dtype_be(resp.dtype_code)
-    return np.frombuffer(resp.payload, dtype=be, count=resp.n_out).astype(np.int64)
+    y = np.frombuffer(resp.payload, dtype=be, count=resp.n_out).astype(np.int64)
+    info = {
+        "ligado": bool(resp.extra >> 24 & 1),
+        "janela": JANELAS_FIR[resp.extra >> 16 & 3],
+        "L": resp.extra & 0xFFFF,
+    }
+    return y, info
 
 
 class TcpClient:

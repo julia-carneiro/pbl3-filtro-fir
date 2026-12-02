@@ -83,6 +83,14 @@
  * ate MORPHE_FIR_N_MAX - (L-1) saidas por bloco. */
 #define MORPHE_FIR_N_MAX        4096
 
+/* O pendrive do OP_FIR: o servidor monta MORPHE_FIR_DISPOSITIVO em
+ * MORPHE_FIR_DIR (se ainda nao estiver montado), le a entrada e os
+ * coef_<janela>.hex de la e grava a saida no mesmo lugar. */
+#define MORPHE_FIR_DISPOSITIVO  "/dev/sda1"
+#define MORPHE_FIR_DIR          "/mnt/usb"
+#define MORPHE_FIR_ENTRADA      "SinalRuidoso.wav"
+#define MORPHE_FIR_SAIDA        "saida_filtrada.wav"
+
 /* ---- Rede -------------------------------------------------------------- */
 
 /* Porta TCP padrao do servidor (cliente pode sobrescrever). */
