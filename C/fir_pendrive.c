@@ -1,13 +1,16 @@
 /* fir_pendrive.c -- o fluxo do FIR pela linha de comando, sem o app.
  *
  * Na placa (make fir_pendrive), janela e on/off pelas chaves, status no display:
- *   ./fir_pendrive --placa /mnt/usb/SinalRuidoso.wav /mnt/usb/saida_filtrada.wav \
+ *   ./fir_pendrive --placa /mnt/usb/SinalRuidoso.wav /mnt/usb/saida_filtrada_%s.wav \
  *                  --ref /mnt/usb/saida_esperada_q1516_hamming.txt
  *
  * No PC (make fir_pendrive_pc), a mesma conta do fir_core.v em software:
  *   ./fir_pendrive_pc -j hamming ../SinalRuidoso.wav saida.wav \
  *                     --ref ../fir/saida/saida_esperada_q1516_hamming.txt
  *
+ * Um %s no nome da saida vira a janela (ou sem_filtro): saida_filtrada_hamming.wav.
+ * -L 101: forca L = 101 (impar, 3 a 511) em vez do L do projeto da janela;
+ * a saida vira saida_filtrada_hamming_L101.wav.
  * Os coeficientes sao calculados aqui (fir_coef.c), com o fs do WAV.
  * -d: em vez disso, le os coef_<janela>.hex dessa pasta (os do projetar_fir.py). */
 #include <stdio.h>
@@ -36,12 +39,13 @@ static int comparar(const char *ref, const int32_t *y, uint32_t n) {
 
 int main(int argc, char **argv) {
     const char *entrada = NULL, *saida = NULL, *dir = NULL, *ref = NULL;
-    int placa = 0, janela = -1;
+    int placa = 0, janela = -1, L = 0;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--placa")) placa = 1;
         else if (!strcmp(argv[i], "-d") && i + 1 < argc) dir = argv[++i];
         else if (!strcmp(argv[i], "--ref") && i + 1 < argc) ref = argv[++i];
+        else if (!strcmp(argv[i], "-L") && i + 1 < argc) L = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-j") && i + 1 < argc) {
             const char *nome = argv[++i];
             for (int k = 0; k < 4; k++)
@@ -53,16 +57,17 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "argumento a mais: %s\n", argv[i]); return 2; }
     }
     if (!entrada || !saida || (!placa && janela < 0)) {
-        fprintf(stderr, "uso: %s [--placa] [-j retangular|hanning|hamming|blackman] [-d pasta_coef_hex] "
+        fprintf(stderr, "uso: %s [--placa] [-j retangular|hanning|hamming|blackman] [-L impar] [-d pasta_coef_hex] "
                         "[--ref esperada.txt] entrada.wav saida.wav\n"
-                        "     sem --placa, o -j e obrigatorio (nao ha chaves)\n", argv[0]);
+                        "     sem --placa, o -j e obrigatorio (nao ha chaves)\n"
+                        "     -L: numero de coeficientes (impar, 3 a 511); sem ele, o do projeto\n", argv[0]);
         return 2;
     }
 
     fir_resultado r;
     char erro[640];
     printf("entrada %s -> saida %s (%s)\n", entrada, saida, placa ? "FIR na FPGA" : "FIR em software");
-    if (fir_processar(entrada, saida, dir, janela, placa, &r, erro, sizeof erro) < 0) {
+    if (fir_processar(entrada, saida, dir, janela, L, placa, &r, erro, sizeof erro) < 0) {
         fprintf(stderr, "ERRO: %s\n", erro);
         return 1;
     }
@@ -71,7 +76,7 @@ int main(int argc, char **argv) {
                FIR_JANELAS[r.janela], r.L, r.n, r.fs, r.t_filtro);
     else
         printf("filtro desligado (SW0 = 0): saida = entrada, %u amostras\n", r.n);
-    printf("gravado: %s\n", saida);
+    printf("gravado: %s\n", r.arquivo);
 
     int ok = ref ? comparar(ref, r.y, r.n) : 0;
     free(r.y);

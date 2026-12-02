@@ -16,7 +16,12 @@
 #define FIR_FST_HZ  3700.0   /* borda da banda de rejeicao */
 
 /* janela: 0 retangular, 1 hanning, 2 hamming, 3 blackman.
- * Escreve h[0..L-1] em Q15.16 e retorna L, ou -1 (janela invalida ou L > max). */
-int fir_coef_projetar(int janela, double fs, double fp, double fst, int32_t *h, int max);
+ * L = 0: o L do projeto, k/(df/fs) arredondado para o impar de cima (57, 197,
+ * 209, 347 com fs = 44100); L > 0: esse L (impar, de 3 a max), para comparar
+ * filtros com mais ou menos coeficientes.
+ * Escreve h[0..L-1] em Q15.16 e retorna L, ou -1 (janela invalida, L par ou
+ * fora da faixa). */
+int fir_coef_projetar(int janela, double fs, double fp, double fst, int L,
+                      int32_t *h, int max);
 
 #endif

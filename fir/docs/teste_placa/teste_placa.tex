@@ -192,7 +192,7 @@ cima  & cima  & blackman   & 347 \\
 \begin{lstlisting}
 cd ~/morphe
 mount /dev/sda1 /mnt/usb
-./fir_pendrive --placa /mnt/usb/SinalRuidoso.wav /mnt/usb/saida_filtrada.wav \
+./fir_pendrive --placa /mnt/usb/SinalRuidoso.wav /mnt/usb/saida_filtrada_%s.wav \
                --ref /mnt/usb/saida_esperada_q1516_hamming.txt
 umount /mnt/usb
 \end{lstlisting}
@@ -202,7 +202,8 @@ umount /mnt/usb
 \item Display: \cod{LEnd} $\to$ \cod{PrOC} $\to$ \cod{GrAv} $\to$ \cod{FIn} (alguns segundos).
 \item Terminal: \cod{janela hamming, L = 209, 352800 amostras a 44100 Hz} e, no fim,\\
       \cod{referencia: 352800 amostras, 0 diferentes ... -> IGUAL BIT A BIT}.
-\item No pendrive aparece o \cod{saida\_filtrada.wav} (dá para ouvir no PC: o chiado agudo some).
+\item No pendrive aparece o \cod{saida\_filtrada\_hamming.wav}: o \cod{\%s} do nome vira a
+      janela, e cada janela grava o seu arquivo (dá para ouvir no PC: o chiado agudo some).
 \end{itemize}
 \end{esperado}
 
@@ -235,16 +236,26 @@ cd Python && python3 morphe_app.py
 \begin{esperado}
 \begin{itemize}[leftmargin=12pt,topsep=0pt]
 \item Display: \cod{LEnd} $\to$ \cod{PrOC} $\to$ \cod{GrAv} $\to$ \cod{FIn}.
-\item Card \emph{Resultado}: a janela das chaves, o $L$, \cod{iguais à referência: 352800 de 352800},
-      \cod{maior diferença: 0 LSB}.
-\item Barra de status: \cod{OK: ... igual, bit a bit, à referência do Python}.
-\item Gráficos: a saída da placa (verde) sobre a referência (tracejada) no tempo; o erro
-      em zero; no espectro, a saída cai bem abaixo da entrada acima de 3700\,Hz.
+\item Card \emph{Resultado}: a janela das chaves, o $L$, \cod{bit a bit com o modelo: 352800
+      de 352800} e o erro do ponto fixo (RMS de 1 a 2\,LSB, SNR de 70 a 77\,dB).
+\item Barra de status: \cod{OK: ...} e o nome do arquivo gravado, por exemplo
+      \cod{saida\_filtrada\_hamming.wav}. Cada janela grava o seu (com SW0 para baixo,
+      \cod{saida\_filtrada\_sem\_filtro.wav}): dá para rodar as quatro e só depois tirar o
+      pendrive.
+\item Gráficos: a entrada e a saída da placa no tempo; o erro do ponto fixo (placa $-$ filtro
+      ideal em \cod{float64}) em poucos LSB, com as pontas do WAV fora da escala; no espectro,
+      a saída cai bem abaixo da entrada acima de 3700\,Hz.
 \end{itemize}
 \end{esperado}
 
-\textbf{5.4.} Trocar a janela nas chaves e clicar de novo: o $L$ e o espectro mudam,
-e a comparação continua igual bit a bit.
+\textbf{5.4.} Trocar a janela nas chaves e clicar de novo: o $L$, o espectro e o erro do
+ponto fixo mudam (mais coeficientes, mais erro), e a comparação continua igual bit a bit.
+
+\textbf{5.5.} Comparar números de coeficientes: no campo \textbf{L (coeficientes)}, pôr um $L$
+ímpar de 3 a 511 (0 volta ao do projeto) e processar. Com a mesma janela, $L$ menor deixa a
+transição entre 3000 e 3700\,Hz mais larga (sobra ruído logo acima de 3700\,Hz) e $L$ maior a
+estreita. O arquivo ganha o $L$ no nome (\cod{saida\_filtrada\_hamming\_L101.wav}), e a
+comparação continua igual bit a bit. Pela linha de comando: \cod{-L 101} no \cod{fir\_pendrive}.
 
 \newpage
 \section*{Se algo der errado}
@@ -264,6 +275,7 @@ pendrive não aparece no \cod{dmesg} & outro pendrive (FAT32) ou a outra porta U
 \cod{nao calculei os coeficientes} & o WAV não é o \cod{SinalRuidoso.wav} (outro $f_s$ deu $L > 512$) \\
 \cod{-> IGUAL BIT A BIT} não aparece (passo 4) & conferir se as chaves e o \cod{-{}-ref} são da mesma janela \\
 app: \cod{nao montei o pendrive} & pendrive solto, ou montado em outro lugar: \cod{umount} e tentar de novo \\
+app: \cod{pedi L = ... e a placa usou L = ...} & servidor da placa anterior ao $L$ escolhido: repetir o 1.4 \\
 app: \cod{FPGA sem o bitstream} ou \cod{sysid} & app aberto do lugar errado (ver o quadro do passo 5) ou placa sem o 1.4 \\
 app: \cod{L = ... mas o projeto padrão ...} & \cod{FIR\_FP\_HZ}/\cod{FIR\_FST\_HZ} do \cod{C/fir\_coef.h} diferentes do \cod{FP\_HZ}/\cod{FST\_HZ} do \cod{Python/fir\_window.py} \\
 \bottomrule

@@ -22,7 +22,8 @@ Payload:
     FFT   -> n_x int32 Q15.8 de x   (n_x = 1024, o tamanho do hardware)
     ADC   -> nenhum
     SOMA  -> n_x int32 Q15.16 de a, seguidos de n_h int32 Q15.16 de b
-    FIR   -> nenhum: o sinal e o SinalRuidoso.wav do pendrive espetado na placa
+    FIR   -> nenhum: o sinal e o SinalRuidoso.wav do pendrive espetado na placa;
+             n_h = L (0 = o do projeto da janela)
 
 Formato da RESPOSTA
 -------------------
@@ -278,11 +279,14 @@ def decode_soma_response(resp: Response) -> np.ndarray:
 JANELAS_FIR = ("retangular", "hanning", "hamming", "blackman")   # indice = SW2..SW1
 
 
-def build_fir_request() -> bytes:
+def build_fir_request(L: int = 0) -> bytes:
     """Pedido do FIR: so o cabecalho. A placa le o SinalRuidoso.wav do
-    pendrive, escolhe a janela pelas chaves, filtra no fir_core.v e grava o
-    saida_filtrada.wav no pendrive."""
-    return struct.pack(">IHHHHII", MAGIC_REQ, VERSION, OP_FIR, DTYPE_INT32, 0, 0, 0)
+    pendrive, escolhe a janela pelas chaves, calcula os coeficientes, filtra no
+    fir_core.v e grava o saida_filtrada_<janela>.wav no pendrive.
+
+    L vai no n_h: 0 = o L do projeto da janela; outro valor (impar, 3 a 511)
+    forca esse numero de coeficientes."""
+    return struct.pack(">IHHHHII", MAGIC_REQ, VERSION, OP_FIR, DTYPE_INT32, 0, 0, L)
 
 
 def decode_fir_response(resp: Response) -> tuple[np.ndarray, dict]:

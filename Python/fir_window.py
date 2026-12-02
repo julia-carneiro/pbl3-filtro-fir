@@ -4,13 +4,15 @@ fir_window.py -- janela do FIR: o fluxo do Problema 03 disparado pelo app.
 O botao manda o pedido FIR (sem payload). Na placa, o servidor le o
 SinalRuidoso.wav do pendrive, escolhe a janela pelas chaves (SW0 liga, SW2..SW1
 a janela), calcula os coeficientes no HPS (C/fir_coef.c), filtra em blocos no
-fir_core.v, grava o saida_filtrada.wav no
-pendrive e devolve o y em Q15.16.
+fir_core.v, grava o saida_filtrada_<janela>.wav
+no pendrive e devolve o y em Q15.16.
 
-Aqui, com o mesmo WAV aberto no PC, a janela calcula a referencia com a mesma
-conta do projetar_fir.py (fir/fir_comum.py) e mostra: entrada, saida da placa e
-referencia no tempo; o erro em LSB; os espectros antes e depois do filtro. A
-comparacao tem de dar igual bit a bit.
+Aqui, com o mesmo WAV aberto no PC, a janela calcula duas referencias:
+  - o modelo em ponto fixo (a conta do fir_core.v, fir/fir_comum.py): a placa
+    tem de dar igual bit a bit -- prova que o hardware esta certo;
+  - o filtro ideal em float64: a diferenca e o erro do ponto fixo (Q15.16),
+    mostrado no grafico do meio com RMS, maximo e SNR.
+E mostra a entrada e a saida no tempo e os espectros antes e depois do filtro.
 """
 from __future__ import annotations
 
@@ -36,8 +38,8 @@ from plot_toolbar import PlotToolbar
 
 _RAIZ = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(_RAIZ, "fir"))
-from fir_comum import (comprimento, filtrar_q1516, ler_wav, passa_baixas,  # noqa: E402
-                       para_q1516, de_q1516, welch)
+from fir_comum import (ESCALA, comprimento, filtrar_q1516, ler_wav,  # noqa: E402
+                       passa_baixas, para_q1516, de_q1516, welch)
 
 # A especificacao do filtro: a mesma do C/fir_coef.h (FIR_FP_HZ, FIR_FST_HZ)
 # e os padroes do projetar_fir.py. Mudar aqui exige mudar la tambem.
@@ -47,19 +49,50 @@ FST_HZ = 3700.0
 ZOOM_S = (1.0, 1.05)     # trecho mostrado no tempo; a barra de ferramentas da zoom/pan
 
 
-def referencia(x: np.ndarray, fs: int, janela: str, ligado: bool) -> tuple[np.ndarray, int]:
-    """A saida que o hardware tem de dar (Q15.16) e o L do projeto, com o
-    atraso de grupo compensado, como o saida_esperada do projetar_fir.py."""
+def referencia(x: np.ndarray, fs: int, janela: str, ligado: bool,
+               L: int = 0) -> tuple[np.ndarray, np.ndarray, int]:
+    """(modelo Q15.16, ideal float64, L do projeto da janela), com o L dado
+    (0 = o do projeto), com o atraso de grupo
+    compensado, como o saida_esperada e o referencia_float do projetar_fir.py.
+    O modelo e o que o hardware tem de dar, bit a bit; o ideal e o filtro sem
+    quantizacao (coeficientes, entrada e soma em float64)."""
     xq = para_q1516(x)
     if not ligado:
-        return xq, 0
+        return xq, np.asarray(x, dtype=np.float64), 0
     df_n = (FST_HZ - FP_HZ) / fs
     fc_n = (FP_HZ + (FST_HZ - FP_HZ) / 2) / fs
     N = comprimento(janela, df_n)
-    hq = para_q1516(passa_baixas(fc_n, N, janela))
-    D = (N - 1) // 2
+    h = passa_baixas(fc_n, L or N, janela)
+    D = (h.size - 1) // 2
     xz = np.concatenate([xq, np.zeros(D, dtype=np.int64)])
-    return filtrar_q1516(xz, hq)[D:D + x.size], N
+    modelo = filtrar_q1516(xz, para_q1516(h))[D:D + x.size]
+    ideal = np.convolve(np.concatenate([x, np.zeros(D)]), h)[D:D + x.size]
+    return modelo, ideal, N
+
+
+def erro_ponto_fixo(y_q: np.ndarray, ideal: np.ndarray, L: int) -> tuple[np.ndarray, dict]:
+    """Erro da saida Q15.16 contra o ideal, em LSB, e as medidas dele.
+
+    max_miolo ignora as L primeiras e ultimas amostras: o SinalRuidoso.wav tem
+    um transitorio nas pontas (|x| chega a 185, contra ~1 no resto), e o erro
+    dos coeficientes, proporcional a |x|, passa de 100 LSB so ali."""
+    e = de_q1516(y_q) - ideal
+    e_lsb = e * ESCALA
+    snr = (10 * np.log10(np.sum(ideal ** 2) / np.sum(e ** 2))
+           if np.any(e) else float("inf"))
+    k = max(L, 1)
+    miolo = e_lsb[k:-k] if e_lsb.size > 2 * k else e_lsb
+    return e_lsb, {"rms": float(np.sqrt(np.mean(e_lsb ** 2))),
+                   "max": float(np.max(np.abs(e_lsb))),
+                   "max_miolo": float(np.max(np.abs(miolo))) if miolo.size else 0.0,
+                   "snr": float(snr)}
+
+
+def arquivo_saida(info: dict, L_pedido: int) -> str:
+    """O nome que a placa grava (MORPHE_FIR_SAIDA no C/morphe_config.h)."""
+    if not info["ligado"]:
+        return "saida_filtrada_sem_filtro.wav"
+    return f"saida_filtrada_{info['janela']}{f'_L{L_pedido}' if L_pedido else ''}.wav"
 
 
 class FirWindow(tk.Toplevel):
@@ -73,13 +106,14 @@ class FirWindow(tk.Toplevel):
         padrao = os.path.join(_RAIZ, "SinalRuidoso.wav")
         self.var_wav = tk.StringVar(value=padrao if os.path.exists(padrao) else "")
         self.var_res = tk.StringVar(value="—")
+        self.var_L = tk.StringVar(value="0")
         self.x: Optional[np.ndarray] = None
         self.fs = 0
         self.y_q: Optional[np.ndarray] = None
-        self.ref_q: Optional[np.ndarray] = None
+        self.e_lsb: Optional[np.ndarray] = None
+        self.medidas: dict = {}
 
-        self.status = tk.StringVar(value="Espete o pendrive na placa, escolha a janela nas "
-                                         "chaves e clique em Processar pendrive.")
+        self.status = tk.StringVar(value="")
         theme.make_status_bar(self, self.status).pack(side="bottom", fill="x")
 
         root = ttk.Frame(self, style="Main.TFrame", padding=12)
@@ -105,17 +139,19 @@ class FirWindow(tk.Toplevel):
 
     def _build_sidebar(self, parent):
         placa = self._card(parent, "Na placa")
-        self._hint(placa, "No pendrive: SinalRuidoso.wav. A placa calcula os coeficientes.\n"
-                          "SW0 liga o filtro. SW2..SW1 escolhem a janela:\n"
-                          "00 retangular · 01 hanning · 10 hamming · 11 blackman.\n"
-                          "A placa grava saida_filtrada.wav no pendrive.")
+        self._hint(placa, "SW0 liga o filtro. SW2..SW1: 00 retangular · 01 hanning · "
+                          "10 hamming · 11 blackman.")
+        linha = ttk.Frame(placa, style="Card.TFrame")
+        linha.pack(fill="x", pady=(0, 8))
+        ttk.Label(linha, text="L (coeficientes):").pack(side="left")
+        ttk.Spinbox(linha, textvariable=self.var_L, from_=0, to=511, increment=2,
+                    width=6).pack(side="left", padx=6)
+        ttk.Label(linha, text="0 = o do projeto", style="SectionHint.TLabel").pack(side="left")
         self.btn = ttk.Button(placa, text="Processar pendrive", style="Primary.TButton",
                               command=self._on_processar)
         self.btn.pack(fill="x")
 
         pc = self._card(parent, "Referência no PC")
-        self._hint(pc, "O mesmo WAV que está no pendrive. A referência usa a conta do "
-                       f"projetar_fir.py (fp = {FP_HZ:.0f} Hz, fst = {FST_HZ:.0f} Hz).")
         ttk.Label(pc, textvariable=self.var_wav, style="SectionHint.TLabel",
                   wraplength=290, justify="left").pack(anchor="w", pady=(0, 6))
         ttk.Button(pc, text="Escolher WAV…", command=self._on_escolher).pack(fill="x")
@@ -138,15 +174,14 @@ class FirWindow(tk.Toplevel):
         for ax in (self.ax_t, self.ax_e, self.ax_f):
             ax.clear()
             ax.grid(alpha=0.3)
-        self.ax_t.set_title("Tempo: entrada, saída da placa e referência", fontsize=10)
-        self.ax_e.set_title("Erro: placa − referência (LSB de Q15.16)", fontsize=10)
+        self.ax_t.set_title("Tempo: entrada e saída da placa", fontsize=10)
+        self.ax_e.set_title("Erro do ponto fixo: placa (Q15.16) − filtro ideal (float64)",
+                            fontsize=10)
         self.ax_f.set_title("Espectro (Welch): antes e depois do filtro", fontsize=10)
 
         if self.x is not None and self.y_q is not None:
             t = np.arange(self.x.size) / self.fs
             self.ax_t.plot(t, self.x, color=dsp.COLOR_X, lw=0.8, alpha=0.5, label="entrada x")
-            self.ax_t.plot(t, de_q1516(self.ref_q), color="k", lw=1.4, ls="--",
-                           label="referência (Python)")
             self.ax_t.plot(t, de_q1516(self.y_q), color=dsp.COLOR_Y, lw=0.9, label="saída da placa")
             self.ax_t.set_xlim(*ZOOM_S)
             trecho = self.x[int(ZOOM_S[0] * self.fs):int(ZOOM_S[1] * self.fs)]
@@ -156,8 +191,20 @@ class FirWindow(tk.Toplevel):
             self.ax_t.set_xlabel("t (s)")
             self.ax_t.legend(fontsize=8, loc="upper right")
 
-            self.ax_e.plot(t, (self.y_q - self.ref_q).astype(float), color="tab:red", lw=0.8)
+            m = self.medidas
+            self.ax_e.plot(t, self.e_lsb, color="tab:red", lw=0.6,
+                           label=f"RMS {m['rms']:.2f} LSB · SNR {m['snr']:.1f} dB")
+            # escala pelo miolo: os picos das pontas do WAV achatariam o resto
+            lim = max(1.3 * m["max_miolo"], 1.0)
+            self.ax_e.set_ylim(-lim, lim)
+            if m["max"] > lim:
+                self.ax_e.text(0.01, 0.95, f"pontas do WAV fora da escala: até {m['max']:.0f} LSB "
+                               f"(|x| até {np.max(np.abs(self.x)):.0f}); no resto, até "
+                               f"{m['max_miolo']:.0f} LSB",
+                               transform=self.ax_e.transAxes, fontsize=8, va="top")
             self.ax_e.set_xlabel("t (s)")
+            self.ax_e.set_ylabel("LSB")
+            self.ax_e.legend(fontsize=8, loc="upper right")
 
             f, Px = welch(self.x, self.fs)
             _, Py = welch(de_q1516(self.y_q), self.fs)
@@ -181,6 +228,13 @@ class FirWindow(tk.Toplevel):
             self.var_wav.set(caminho)
 
     def _on_processar(self):
+        try:
+            L = int(self.var_L.get() or 0)
+        except ValueError:
+            L = -1
+        if L != 0 and not (3 <= L <= 511 and L % 2):
+            messagebox.showerror("L", "L tem de ser 0 (o do projeto) ou ímpar, de 3 a 511.")
+            return
         caminho = self.var_wav.get()
         try:
             x, fs = ler_wav(caminho)
@@ -200,43 +254,49 @@ class FirWindow(tk.Toplevel):
         def worker():
             t0 = time.monotonic()
             try:
-                y_q, info = decode_fir_response(client.request(build_fir_request()))
+                y_q, info = decode_fir_response(client.request(build_fir_request(L)))
                 dt = time.monotonic() - t0
-                self.after(0, lambda: self._on_resultado(x, fs, y_q, info, dt))
+                self.after(0, lambda: self._on_resultado(x, fs, y_q, info, dt, L))
             except Exception as e:
                 self.after(0, lambda err=e: self._on_erro(err))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_resultado(self, x, fs, y_q, info, dt):
+    def _on_resultado(self, x, fs, y_q, info, dt, L_pedido=0):
         self.btn.config(state="normal")
         if y_q.size != x.size:
             self._on_erro(RuntimeError(
                 f"a placa devolveu {y_q.size} amostras e o WAV do PC tem {x.size}: "
                 "não é o mesmo arquivo do pendrive?"))
             return
-        ref_q, N = referencia(x, fs, info["janela"], info["ligado"])
-        self.x, self.fs, self.y_q, self.ref_q = x, fs, y_q, ref_q
+        modelo, ideal, N = referencia(x, fs, info["janela"], info["ligado"], L_pedido)
+        self.x, self.fs, self.y_q = x, fs, y_q
+        self.e_lsb, self.medidas = erro_ponto_fixo(y_q, ideal, info["L"])
+        m = self.medidas
 
-        dif = np.abs(y_q - ref_q)
+        dif = np.abs(y_q - modelo)
         iguais = int(np.sum(dif == 0))
-        filtro = (f"janela {info['janela']}, L = {info['L']}" if info["ligado"]
+        filtro = (f"janela {info['janela']}, L = {info['L']}"
+                  f"{f' (projeto: {N})' if L_pedido else ''}" if info["ligado"]
                   else "filtro desligado (SW0 = 0)")
-        self.var_res.set(f"{filtro}\n{y_q.size} amostras a {fs} Hz\n"
-                         f"iguais à referência: {iguais} de {y_q.size}\n"
-                         f"maior diferença: {int(dif.max())} LSB\n"
-                         f"tempo total (rede + placa): {dt:.1f} s")
+        self.var_res.set(f"{filtro}\n{y_q.size} amostras a {fs} Hz · {dt:.1f} s\n"
+                         f"bit a bit com o modelo: {iguais} de {y_q.size}\n"
+                         f"ponto fixo × ideal: RMS {m['rms']:.2f} LSB, SNR {m['snr']:.1f} dB")
         self._redraw()
 
-        if info["ligado"] and info["L"] != N:
-            self.status.set(f"ATENÇÃO: a placa usou L = {info['L']}, mas o projeto padrão da janela "
-                            f"{info['janela']} tem L = {N}: o fp/fst do C/fir_coef.h e o daqui "
-                            "não são os mesmos.")
+        if info["ligado"] and info["L"] != (L_pedido or N):
+            if L_pedido:
+                self.status.set(f"ATENÇÃO: pedi L = {L_pedido} e a placa usou L = {info['L']}: "
+                                "o servidor da placa é anterior ao L escolhido (rodar o --deploy).")
+            else:
+                self.status.set(f"ATENÇÃO: a placa usou L = {info['L']}, mas o projeto padrão da "
+                                f"janela {info['janela']} tem L = {N}: o fp/fst do C/fir_coef.h e o "
+                                "daqui não são os mesmos.")
         elif iguais == y_q.size:
-            self.status.set(f"OK: {filtro}. A saída da placa é igual, bit a bit, à referência do "
-                            "Python. saida_filtrada.wav gravado no pendrive.")
+            self.status.set(f"OK: {filtro}. Igual bit a bit ao modelo. "
+                            f"{arquivo_saida(info, L_pedido)} gravado no pendrive.")
         else:
-            self.status.set(f"ATENÇÃO: só {iguais} de {y_q.size} amostras iguais à referência "
+            self.status.set(f"ATENÇÃO: só {iguais} de {y_q.size} amostras iguais ao modelo "
                             f"(maior diferença: {int(dif.max())} LSB).")
 
     def _on_erro(self, err: Exception):

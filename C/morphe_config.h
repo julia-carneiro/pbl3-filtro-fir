@@ -89,7 +89,9 @@
 #define MORPHE_FIR_DISPOSITIVO  "/dev/sda1"
 #define MORPHE_FIR_DIR          "/mnt/usb"
 #define MORPHE_FIR_ENTRADA      "SinalRuidoso.wav"
-#define MORPHE_FIR_SAIDA        "saida_filtrada.wav"
+/* %s = a janela das chaves (ou sem_filtro): uma saida por janela, sem
+ * sobrescrever a anterior (ver fir_processar) */
+#define MORPHE_FIR_SAIDA        "saida_filtrada_%s.wav"
 
 /* ---- Rede -------------------------------------------------------------- */
 

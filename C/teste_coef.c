@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
         int Lr = ler_hex(caminho, ref, MAX);
         if (Lr < 0) { printf("%-11s nao abri %s\n", NOMES[j], caminho); falhas++; continue; }
 
-        int L = fir_coef_projetar(j, fs, FIR_FP_HZ, FIR_FST_HZ, h, MAX);
+        int L = fir_coef_projetar(j, fs, FIR_FP_HZ, FIR_FST_HZ, 0, h, MAX);
         int dif = 0, maior = 0;
         for (int i = 0; i < L && i < Lr; i++) {
             int d = abs(h[i] - ref[i]);

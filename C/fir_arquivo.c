@@ -26,6 +26,14 @@ static void status(int st) {
 #endif
 }
 
+/* troca o primeiro "%s" de modelo por nome (sem printf: o modelo pode vir
+ * da linha de comando) */
+static void montar_saida(char *dst, size_t n, const char *modelo, const char *nome) {
+    const char *p = strstr(modelo, "%s");
+    if (!p) { snprintf(dst, n, "%s", modelo); return; }
+    snprintf(dst, n, "%.*s%s%s", (int)(p - modelo), modelo, nome, p + 2);
+}
+
 static double agora(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -33,7 +41,7 @@ static double agora(void) {
 }
 
 int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
-                  int janela, int placa, fir_resultado *r, char *erro, int n_erro) {
+                  int janela, int L, int placa, fir_resultado *r, char *erro, int n_erro) {
     memset(r, 0, sizeof *r);
     r->ligado = 1;
     r->janela = janela;
@@ -56,6 +64,12 @@ int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
     }
     if (r->janela < 0 || r->janela > 3) {
         snprintf(erro, n_erro, "janela invalida");
+        goto falha;
+    }
+    if (L != 0 && (L < 3 || L >= FIR_H_MAX || L % 2 == 0 || coef_dir)) {
+        snprintf(erro, n_erro, coef_dir ? "L escolhido nao vale com os .hex (-d)"
+                                        : "L = %d invalido: tem de ser impar, de 3 a %d",
+                 L, FIR_H_MAX - 1);
         goto falha;
     }
 
@@ -84,7 +98,7 @@ int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
             if (r->L < 0) snprintf(erro, n_erro, "nao li os coeficientes %s", coef);
         } else {
             /* o caminho normal: o HPS projeta o filtro da janela das chaves */
-            r->L = fir_coef_projetar(r->janela, w.fs, FIR_FP_HZ, FIR_FST_HZ, h, FIR_H_MAX);
+            r->L = fir_coef_projetar(r->janela, w.fs, FIR_FP_HZ, FIR_FST_HZ, L, h, FIR_H_MAX);
             if (r->L < 0) snprintf(erro, n_erro, "nao calculei os coeficientes da janela %s "
                                    "(fs = %u Hz: L passa de %d)", FIR_JANELAS[r->janela], w.fs, FIR_H_MAX);
         }
@@ -108,11 +122,16 @@ int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
     free(x);
 
     status(ST_GRAVANDO);
+    char nome[32];
+    if (!r->ligado) snprintf(nome, sizeof nome, "sem_filtro");
+    else if (L) snprintf(nome, sizeof nome, "%s_L%d", FIR_JANELAS[r->janela], L);
+    else snprintf(nome, sizeof nome, "%s", FIR_JANELAS[r->janela]);
+    montar_saida(r->arquivo, sizeof r->arquivo, saida, nome);
     for (uint32_t i = 0; i < w.n; i++) w.amostras[i] = fir_de_q1516(r->y[i]);
-    int gravou = fir_wav_gravar(saida, w.amostras, w.n, w.fs);
+    int gravou = fir_wav_gravar(r->arquivo, w.amostras, w.n, w.fs);
     fir_wav_liberar(&w);
     if (gravou < 0) {
-        snprintf(erro, n_erro, "nao gravei %s", saida);
+        snprintf(erro, n_erro, "nao gravei %s", r->arquivo);
         goto falha;
     }
 

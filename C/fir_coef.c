@@ -46,7 +46,8 @@ static int32_t para_q1516(double v) {
     return (int32_t)q;
 }
 
-int fir_coef_projetar(int janela, double fs, double fp, double fst, int32_t *h, int max) {
+int fir_coef_projetar(int janela, double fs, double fp, double fst, int L,
+                      int32_t *h, int max) {
     if (janela < 0 || janela > 3 || fs <= 0 || fst <= fp) return -1;
 
     /* projetar_fir.py: df = fst - fp, fc = fp + df/2, normalizados por fs */
@@ -54,8 +55,8 @@ int fir_coef_projetar(int janela, double fs, double fp, double fst, int32_t *h, 
     double df_n = df / fs;
     double fc_n = (fp + df / 2) / fs;
 
-    int N = comprimento(janela, df_n);
-    if (N > max) return -1;
+    int N = L > 0 ? L : comprimento(janela, df_n);
+    if (N < 3 || N > max || N % 2 == 0) return -1;
 
     /* passa_baixas(): h[n] = 2 fc sinc(2 fc n) * w[n] */
     int meio = (N - 1) / 2;

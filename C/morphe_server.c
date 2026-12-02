@@ -1198,12 +1198,15 @@ static int handle_soma(int sock, uint16_t dtype, uint32_t n_a, uint32_t n_b) {
 /* FIR: o fluxo do problema, disparado pelo app. Sem payload no pedido: o
  * sinal esta no pendrive. O servidor monta o pendrive (se ainda nao estiver),
  * le as chaves (SW0 liga, SW2..1 a janela), le o WAV, calcula os coeficientes
- * da janela (fir_coef.c), filtra em blocos no fir_core.v, grava saida_filtrada.wav e responde:
+ * da janela (fir_coef.c), filtra em blocos no fir_core.v, grava saida_filtrada_<janela>.wav e responde:
  *   n_out = amostras de y; extra = ligado << 24 | janela << 16 | L;
  *   payload = y em int32 Q15.16 big-endian.
+ * n_h do pedido = L: 0 usa o L do projeto da janela; outro valor (impar, ate
+ * 511) forca esse L, para comparar filtros com mais ou menos coeficientes.
  * O display mostra a fase (LEnd, PrOC, GrAv, FIn ou Erro). */
 #if !MORPHE_TEM_FIR
-static int handle_fir(int sock) {
+static int handle_fir(int sock, uint32_t n_h) {
+    (void) n_h;
     LOG("FIR request recusado: servidor compilado sem o FIR");
     return send_error(sock, MORPHE_OP_FIR, MORPHE_STATUS_BAD_OPCODE,
                       "FIR: este servidor foi compilado sem o FIR (o hps_0.h nao tem "
@@ -1230,8 +1233,12 @@ static int pendrive_montar(char *erro, size_t n_erro) {
     return 1;
 }
 
-static int handle_fir(int sock) {
-    LOG("FIR request (pendrive)");
+static int handle_fir(int sock, uint32_t n_h) {
+    LOG("FIR request (pendrive), L pedido = %u%s", n_h, n_h ? "" : " (o do projeto)");
+    if (n_h >= 0x10000) {   /* o extra da resposta leva o L em 16 bits */
+        LOG("  -> L invalido");
+        return send_error(sock, MORPHE_OP_FIR, MORPHE_STATUS_INTERNAL_ERROR, "FIR: L invalido");
+    }
 
     if (!fpga_preparada()) return recusar_sem_fpga(sock, MORPHE_OP_FIR, "FIR");
 
@@ -1245,7 +1252,7 @@ static int handle_fir(int sock) {
     fir_resultado r;
     int ok = fir_processar(MORPHE_FIR_DIR "/" MORPHE_FIR_ENTRADA,
                            MORPHE_FIR_DIR "/" MORPHE_FIR_SAIDA,
-                           NULL, -1, 1, &r, erro, sizeof erro);
+                           NULL, -1, (int) n_h, 1, &r, erro, sizeof erro);
     sync();
     if (montei == 1 && system("umount " MORPHE_FIR_DIR) != 0) LOG("  umount falhou");
     if (ok < 0) {
@@ -1271,7 +1278,7 @@ static int handle_fir(int sock) {
     free(r.y);
     if (falhou) return -1;
 
-    LOG("  -> FIR OK: %u amostras, saida em %s/%s", r.n, MORPHE_FIR_DIR, MORPHE_FIR_SAIDA);
+    LOG("  -> FIR OK: %u amostras, saida em %s", r.n, r.arquivo);
     return 0;
 }
 #endif
@@ -1349,7 +1356,7 @@ static void serve_connection(int sock, const struct sockaddr_in *peer) {
         case MORPHE_OP_ADC:  handle_adc(sock, dtype, n_x, n_h, flags); break;
         case MORPHE_OP_ADC_CONTINUO: handle_adc_continuo(sock, dtype, n_x, n_h, flags); break;
         case MORPHE_OP_SOMA: handle_soma(sock, dtype, n_x, n_h); break;
-        case MORPHE_OP_FIR:  handle_fir(sock); break;
+        case MORPHE_OP_FIR:  handle_fir(sock, n_h); break;
         case MORPHE_OP_PING: handle_ping(sock); break;
         default:
             send_error(sock, opcode, MORPHE_STATUS_BAD_OPCODE, "opcode desconhecido");
