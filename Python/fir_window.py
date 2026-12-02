@@ -38,7 +38,7 @@ from plot_toolbar import PlotToolbar
 
 _RAIZ = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(_RAIZ, "fir"))
-from fir_comum import (ESCALA, comprimento, filtrar_q1516, ler_wav,  # noqa: E402
+from fir_comum import (ESCALA, JANELAS, comprimento, filtrar_q1516, ler_wav,  # noqa: E402
                        passa_baixas, para_q1516, de_q1516, welch)
 
 # A especificacao do filtro: a mesma do C/fir_coef.h (FIR_FP_HZ, FIR_FST_HZ)
@@ -49,25 +49,31 @@ FST_HZ = 3700.0
 ZOOM_S = (1.0, 1.05)     # trecho mostrado no tempo; a barra de ferramentas da zoom/pan
 
 
+L_MAX = 511   # o maior L impar que cabe na fir_h (512 palavras), como no C
+
+
 def referencia(x: np.ndarray, fs: int, janela: str, ligado: bool,
-               L: int = 0) -> tuple[np.ndarray, np.ndarray, int]:
-    """(modelo Q15.16, ideal float64, L do projeto da janela), com o L dado
-    (0 = o do projeto), com o atraso de grupo
-    compensado, como o saida_esperada e o referencia_float do projetar_fir.py.
+               fp: float = FP_HZ, fst: float = FST_HZ
+               ) -> tuple[np.ndarray, np.ndarray, int, int]:
+    """(modelo Q15.16, ideal float64, L usado, L que fp/fst pedem), com o
+    atraso de grupo compensado, como o saida_esperada e o referencia_float do
+    projetar_fir.py. A mesma conta do C/fir_coef.c: corte em (fp + fst)/2, L de
+    k/((fst - fp)/fs), limitado a L_MAX.
     O modelo e o que o hardware tem de dar, bit a bit; o ideal e o filtro sem
     quantizacao (coeficientes, entrada e soma em float64)."""
     xq = para_q1516(x)
     if not ligado:
-        return xq, np.asarray(x, dtype=np.float64), 0
-    df_n = (FST_HZ - FP_HZ) / fs
-    fc_n = (FP_HZ + (FST_HZ - FP_HZ) / 2) / fs
-    N = comprimento(janela, df_n)
-    h = passa_baixas(fc_n, L or N, janela)
+        return xq, np.asarray(x, dtype=np.float64), 0, 0
+    df = fst - fp
+    fc_n = (fp + df / 2) / fs
+    N_espec = comprimento(janela, df / fs)
+    N = min(N_espec, L_MAX)
+    h = passa_baixas(fc_n, N, janela)
     D = (h.size - 1) // 2
     xz = np.concatenate([xq, np.zeros(D, dtype=np.int64)])
     modelo = filtrar_q1516(xz, para_q1516(h))[D:D + x.size]
     ideal = np.convolve(np.concatenate([x, np.zeros(D)]), h)[D:D + x.size]
-    return modelo, ideal, N
+    return modelo, ideal, N, N_espec
 
 
 def erro_ponto_fixo(y_q: np.ndarray, ideal: np.ndarray, L: int) -> tuple[np.ndarray, dict]:
@@ -88,11 +94,13 @@ def erro_ponto_fixo(y_q: np.ndarray, ideal: np.ndarray, L: int) -> tuple[np.ndar
                    "snr": float(snr)}
 
 
-def arquivo_saida(info: dict, L_pedido: int) -> str:
-    """O nome que a placa grava (MORPHE_FIR_SAIDA no C/morphe_config.h)."""
+def arquivo_saida(info: dict, fp: int, fst: int) -> str:
+    """O nome que a placa grava (MORPHE_FIR_SAIDA no C/morphe_config.h);
+    fp = fst = 0: a especificacao do projeto."""
     if not info["ligado"]:
         return "saida_filtrada_sem_filtro.wav"
-    return f"saida_filtrada_{info['janela']}{f'_L{L_pedido}' if L_pedido else ''}.wav"
+    espec = f"_fp{fp}_fst{fst}" if fp or fst else ""
+    return f"saida_filtrada_{info['janela']}{espec}.wav"
 
 
 class FirWindow(tk.Toplevel):
@@ -106,7 +114,9 @@ class FirWindow(tk.Toplevel):
         padrao = os.path.join(_RAIZ, "SinalRuidoso.wav")
         self.var_wav = tk.StringVar(value=padrao if os.path.exists(padrao) else "")
         self.var_res = tk.StringVar(value="—")
-        self.var_L = tk.StringVar(value="0")
+        self.var_fp = tk.StringVar(value="0")
+        self.var_fst = tk.StringVar(value="0")
+        self.fp, self.fst = FP_HZ, FST_HZ   # a especificacao do ultimo resultado
         self.x: Optional[np.ndarray] = None
         self.fs = 0
         self.y_q: Optional[np.ndarray] = None
@@ -141,12 +151,15 @@ class FirWindow(tk.Toplevel):
         placa = self._card(parent, "Na placa")
         self._hint(placa, "SW0 liga o filtro. SW2..SW1: 00 retangular · 01 hanning · "
                           "10 hamming · 11 blackman.")
-        linha = ttk.Frame(placa, style="Card.TFrame")
-        linha.pack(fill="x", pady=(0, 8))
-        ttk.Label(linha, text="L (coeficientes):").pack(side="left")
-        ttk.Spinbox(linha, textvariable=self.var_L, from_=0, to=511, increment=2,
-                    width=6).pack(side="left", padx=6)
-        ttk.Label(linha, text="0 = o do projeto", style="SectionHint.TLabel").pack(side="left")
+        for rotulo, var in (("fp, fim da banda passante (Hz):", self.var_fp),
+                            ("fst, início da rejeição (Hz):", self.var_fst)):
+            linha = ttk.Frame(placa, style="Card.TFrame")
+            linha.pack(fill="x", pady=(0, 4))
+            ttk.Label(linha, text=rotulo).pack(side="left")
+            ttk.Spinbox(linha, textvariable=var, from_=0, to=22000, increment=50,
+                        width=7).pack(side="right")
+        self._hint(placa, f"0 e 0 = o projeto (fp = {FP_HZ:.0f}, fst = {FST_HZ:.0f} Hz). "
+                          "A placa calcula o L da janela para a transição fst − fp.")
         self.btn = ttk.Button(placa, text="Processar pendrive", style="Primary.TButton",
                               command=self._on_processar)
         self.btn.pack(fill="x")
@@ -210,7 +223,7 @@ class FirWindow(tk.Toplevel):
             _, Py = welch(de_q1516(self.y_q), self.fs)
             self.ax_f.plot(f, 10 * np.log10(Px + 1e-30), color=dsp.COLOR_X, lw=0.9, label="entrada")
             self.ax_f.plot(f, 10 * np.log10(Py + 1e-30), color=dsp.COLOR_Y, lw=0.9, label="saída da placa")
-            for fr, cor in ((FP_HZ, "g"), (FST_HZ, "r")):
+            for fr, cor in ((self.fp, "g"), (self.fst, "r")):
                 self.ax_f.axvline(fr, color=cor, ls="--", lw=0.8)
             self.ax_f.set_xlim(0, min(12000, self.fs / 2))
             self.ax_f.set_xlabel("f (Hz)")
@@ -229,17 +242,20 @@ class FirWindow(tk.Toplevel):
 
     def _on_processar(self):
         try:
-            L = int(self.var_L.get() or 0)
+            fp, fst = int(self.var_fp.get() or 0), int(self.var_fst.get() or 0)
         except ValueError:
-            L = -1
-        if L != 0 and not (3 <= L <= 511 and L % 2):
-            messagebox.showerror("L", "L tem de ser 0 (o do projeto) ou ímpar, de 3 a 511.")
+            messagebox.showerror("Especificação", "fp e fst são números inteiros, em Hz.")
             return
         caminho = self.var_wav.get()
         try:
             x, fs = ler_wav(caminho)
         except Exception as e:
             messagebox.showerror("WAV no PC", f"Não li o WAV de referência:\n{e}")
+            return
+        if (fp or fst) and not (0 < fp < fst < fs / 2):
+            messagebox.showerror("Especificação",
+                                 f"Precisa 0 < fp < fst < {fs / 2:.0f} Hz (fs/2), ou os dois em 0 "
+                                 "para o projeto.")
             return
         try:
             client = self.master.tcp_panel.make_client()
@@ -254,47 +270,53 @@ class FirWindow(tk.Toplevel):
         def worker():
             t0 = time.monotonic()
             try:
-                y_q, info = decode_fir_response(client.request(build_fir_request(L)))
+                y_q, info = decode_fir_response(client.request(build_fir_request(fp, fst)))
                 dt = time.monotonic() - t0
-                self.after(0, lambda: self._on_resultado(x, fs, y_q, info, dt, L))
+                self.after(0, lambda: self._on_resultado(x, fs, y_q, info, dt, fp, fst))
             except Exception as e:
                 self.after(0, lambda err=e: self._on_erro(err))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_resultado(self, x, fs, y_q, info, dt, L_pedido=0):
+    def _on_resultado(self, x, fs, y_q, info, dt, fp=0, fst=0):
         self.btn.config(state="normal")
         if y_q.size != x.size:
             self._on_erro(RuntimeError(
                 f"a placa devolveu {y_q.size} amostras e o WAV do PC tem {x.size}: "
                 "não é o mesmo arquivo do pendrive?"))
             return
-        modelo, ideal, N = referencia(x, fs, info["janela"], info["ligado"], L_pedido)
+        self.fp, self.fst = (fp, fst) if fp or fst else (FP_HZ, FST_HZ)
+        modelo, ideal, N, N_espec = referencia(x, fs, info["janela"], info["ligado"],
+                                               self.fp, self.fst)
         self.x, self.fs, self.y_q = x, fs, y_q
         self.e_lsb, self.medidas = erro_ponto_fixo(y_q, ideal, info["L"])
         m = self.medidas
 
         dif = np.abs(y_q - modelo)
         iguais = int(np.sum(dif == 0))
-        filtro = (f"janela {info['janela']}, L = {info['L']}"
-                  f"{f' (projeto: {N})' if L_pedido else ''}" if info["ligado"]
+        filtro = (f"janela {info['janela']}, L = {info['L']}" if info["ligado"]
                   else "filtro desligado (SW0 = 0)")
-        self.var_res.set(f"{filtro}\n{y_q.size} amostras a {fs} Hz · {dt:.1f} s\n"
+        espec = (f"fp {self.fp:.0f} Hz, fst {self.fst:.0f} Hz → transição "
+                 f"{self.fst - self.fp:.0f} Hz, corte {(self.fp + self.fst) / 2:.0f} Hz")
+        if info["ligado"] and N_espec > N:
+            real = JANELAS[info["janela"]][0] * fs / N
+            espec += (f"\nL limitado a {N} (pedia {N_espec}): transição real ≈ {real:.0f} Hz")
+        self.var_res.set(f"{filtro}\n{espec}\n{y_q.size} amostras a {fs} Hz · {dt:.1f} s\n"
                          f"bit a bit com o modelo: {iguais} de {y_q.size}\n"
                          f"ponto fixo × ideal: RMS {m['rms']:.2f} LSB, SNR {m['snr']:.1f} dB")
         self._redraw()
 
-        if info["ligado"] and info["L"] != (L_pedido or N):
-            if L_pedido:
-                self.status.set(f"ATENÇÃO: pedi L = {L_pedido} e a placa usou L = {info['L']}: "
-                                "o servidor da placa é anterior ao L escolhido (rodar o --deploy).")
+        if info["ligado"] and info["L"] != N:
+            if fp or fst:
+                self.status.set(f"ATENÇÃO: fp/fst pediam L = {N} e a placa usou L = {info['L']}: "
+                                "o servidor da placa é anterior aos campos fp/fst (rodar o --deploy).")
             else:
                 self.status.set(f"ATENÇÃO: a placa usou L = {info['L']}, mas o projeto padrão da "
                                 f"janela {info['janela']} tem L = {N}: o fp/fst do C/fir_coef.h e o "
                                 "daqui não são os mesmos.")
         elif iguais == y_q.size:
             self.status.set(f"OK: {filtro}. Igual bit a bit ao modelo. "
-                            f"{arquivo_saida(info, L_pedido)} gravado no pendrive.")
+                            f"{arquivo_saida(info, fp, fst)} gravado no pendrive.")
         else:
             self.status.set(f"ATENÇÃO: só {iguais} de {y_q.size} amostras iguais ao modelo "
                             f"(maior diferença: {int(dif.max())} LSB).")

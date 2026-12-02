@@ -41,10 +41,15 @@ static double agora(void) {
 }
 
 int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
-                  int janela, int L, int placa, fir_resultado *r, char *erro, int n_erro) {
+                  int janela, double fp, double fst, int placa,
+                  fir_resultado *r, char *erro, int n_erro) {
+    const int espec_propria = fp != 0 || fst != 0;
+    if (!espec_propria) { fp = FIR_FP_HZ; fst = FIR_FST_HZ; }
     memset(r, 0, sizeof *r);
     r->ligado = 1;
     r->janela = janela;
+    r->fp = fp;
+    r->fst = fst;
     g_placa = placa;
 
     fir_backend b = fir_backend_software();
@@ -66,10 +71,8 @@ int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
         snprintf(erro, n_erro, "janela invalida");
         goto falha;
     }
-    if (L != 0 && (L < 3 || L >= FIR_H_MAX || L % 2 == 0 || coef_dir)) {
-        snprintf(erro, n_erro, coef_dir ? "L escolhido nao vale com os .hex (-d)"
-                                        : "L = %d invalido: tem de ser impar, de 3 a %d",
-                 L, FIR_H_MAX - 1);
+    if (espec_propria && coef_dir) {
+        snprintf(erro, n_erro, "fp/fst escolhidos nao valem com os .hex (-d)");
         goto falha;
     }
 
@@ -98,9 +101,16 @@ int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
             if (r->L < 0) snprintf(erro, n_erro, "nao li os coeficientes %s", coef);
         } else {
             /* o caminho normal: o HPS projeta o filtro da janela das chaves */
-            r->L = fir_coef_projetar(r->janela, w.fs, FIR_FP_HZ, FIR_FST_HZ, L, h, FIR_H_MAX);
-            if (r->L < 0) snprintf(erro, n_erro, "nao calculei os coeficientes da janela %s "
-                                   "(fs = %u Hz: L passa de %d)", FIR_JANELAS[r->janela], w.fs, FIR_H_MAX);
+            if (fp <= 0 || fst <= fp || fst >= w.fs / 2.0) {
+                snprintf(erro, n_erro, "especificacao invalida: precisa 0 < fp < fst < fs/2 "
+                         "(fp = %.0f, fst = %.0f, fs/2 = %.0f Hz)", fp, fst, w.fs / 2.0);
+                r->L = -1;
+            } else {
+                r->L_espec = fir_coef_comprimento(r->janela, w.fs, fp, fst);
+                r->L = fir_coef_projetar(r->janela, w.fs, fp, fst, 0, h, FIR_H_MAX);
+                if (r->L < 0) snprintf(erro, n_erro, "nao calculei os coeficientes da janela %s",
+                                       FIR_JANELAS[r->janela]);
+            }
         }
         if (r->L < 0) {
             r->L = 0;
@@ -122,9 +132,10 @@ int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
     free(x);
 
     status(ST_GRAVANDO);
-    char nome[32];
+    char nome[64];
     if (!r->ligado) snprintf(nome, sizeof nome, "sem_filtro");
-    else if (L) snprintf(nome, sizeof nome, "%s_L%d", FIR_JANELAS[r->janela], L);
+    else if (espec_propria) snprintf(nome, sizeof nome, "%s_fp%.0f_fst%.0f",
+                                     FIR_JANELAS[r->janela], fp, fst);
     else snprintf(nome, sizeof nome, "%s", FIR_JANELAS[r->janela]);
     montar_saida(r->arquivo, sizeof r->arquivo, saida, nome);
     for (uint32_t i = 0; i < w.n; i++) w.amostras[i] = fir_de_q1516(r->y[i]);

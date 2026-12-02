@@ -46,16 +46,27 @@ static int32_t para_q1516(double v) {
     return (int32_t)q;
 }
 
+int fir_coef_comprimento(int janela, double fs, double fp, double fst) {
+    if (janela < 0 || janela > 3 || fs <= 0 || fp <= 0 || fst <= fp) return -1;
+    double df_n = (fst - fp) / fs;
+    if (K_JANELA[janela] / df_n > 1e6) return 1000001;  /* transicao absurda: nao estoura o int */
+    return comprimento(janela, df_n);
+}
+
 int fir_coef_projetar(int janela, double fs, double fp, double fst, int L,
                       int32_t *h, int max) {
-    if (janela < 0 || janela > 3 || fs <= 0 || fst <= fp) return -1;
+    if (janela < 0 || janela > 3 || fs <= 0 || fp <= 0 || fst <= fp) return -1;
 
     /* projetar_fir.py: df = fst - fp, fc = fp + df/2, normalizados por fs */
     double df = fst - fp;
-    double df_n = df / fs;
     double fc_n = (fp + df / 2) / fs;
 
-    int N = L > 0 ? L : comprimento(janela, df_n);
+    int N = L;
+    if (N <= 0) {
+        N = fir_coef_comprimento(janela, fs, fp, fst);
+        int teto = max % 2 ? max : max - 1;
+        if (N > teto) N = teto;
+    }
     if (N < 3 || N > max || N % 2 == 0) return -1;
 
     /* passa_baixas(): h[n] = 2 fc sinc(2 fc n) * w[n] */

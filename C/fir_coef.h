@@ -15,10 +15,16 @@
 #define FIR_FP_HZ   3000.0   /* borda da banda passante */
 #define FIR_FST_HZ  3700.0   /* borda da banda de rejeicao */
 
-/* janela: 0 retangular, 1 hanning, 2 hamming, 3 blackman.
- * L = 0: o L do projeto, k/(df/fs) arredondado para o impar de cima (57, 197,
- * 209, 347 com fs = 44100); L > 0: esse L (impar, de 3 a max), para comparar
- * filtros com mais ou menos coeficientes.
+/* O L que a especificacao pede: k/((fst-fp)/fs) arredondado para o impar de
+ * cima (57, 197, 209, 347 com fp = 3000, fst = 3700, fs = 44100). Sem limite:
+ * pode passar do tamanho da fir_h. -1 com janela ou especificacao invalida. */
+int fir_coef_comprimento(int janela, double fs, double fp, double fst);
+
+/* janela: 0 retangular, 1 hanning, 2 hamming, 3 blackman. Passa-baixas com
+ * corte em fc = (fp + fst)/2.
+ * L = 0: o L da especificacao (fir_coef_comprimento), limitado ao maior impar
+ * que cabe em max -- a transicao fica entao mais larga que fst - fp;
+ * L > 0: esse L (impar, de 3 a max).
  * Escreve h[0..L-1] em Q15.16 e retorna L, ou -1 (janela invalida, L par ou
  * fora da faixa). */
 int fir_coef_projetar(int janela, double fs, double fp, double fst, int L,

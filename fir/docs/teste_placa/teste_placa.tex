@@ -251,11 +251,14 @@ cd Python && python3 morphe_app.py
 \textbf{5.4.} Trocar a janela nas chaves e clicar de novo: o $L$, o espectro e o erro do
 ponto fixo mudam (mais coeficientes, mais erro), e a comparação continua igual bit a bit.
 
-\textbf{5.5.} Comparar números de coeficientes: no campo \textbf{L (coeficientes)}, pôr um $L$
-ímpar de 3 a 511 (0 volta ao do projeto) e processar. Com a mesma janela, $L$ menor deixa a
-transição entre 3000 e 3700\,Hz mais larga (sobra ruído logo acima de 3700\,Hz) e $L$ maior a
-estreita. O arquivo ganha o $L$ no nome (\cod{saida\_filtrada\_hamming\_L101.wav}), e a
-comparação continua igual bit a bit. Pela linha de comando: \cod{-L 101} no \cod{fir\_pendrive}.
+\textbf{5.5.} Comparar faixas de transição: nos campos \textbf{fp} e \textbf{fst} do app, pôr
+as bordas da banda passante e da de rejeição (0 e 0 = o projeto, 3000 e 3700\,Hz) e processar.
+A placa corta no meio, em $(f_p+f_{st})/2$, e calcula o $L$ da janela das chaves para a
+transição $f_{st}-f_p$ (até 511: acima disso o card avisa a transição real). As linhas
+tracejadas do espectro vão para o $f_p$ e o $f_{st}$ escolhidos, e o arquivo ganha a
+especificação no nome (\cod{saida\_filtrada\_hamming\_fp2650\_fst4050.wav}). Sugestão, com o
+mesmo corte em 3350\,Hz: 2650/4050 (transição de 1400\,Hz) e 3175/3525 (350\,Hz). Pela linha de
+comando: \cod{-{}-fp 2650 -{}-fst 4050} no \cod{fir\_pendrive}.
 
 \newpage
 \section*{Se algo der errado}
@@ -275,7 +278,7 @@ pendrive não aparece no \cod{dmesg} & outro pendrive (FAT32) ou a outra porta U
 \cod{nao calculei os coeficientes} & o WAV não é o \cod{SinalRuidoso.wav} (outro $f_s$ deu $L > 512$) \\
 \cod{-> IGUAL BIT A BIT} não aparece (passo 4) & conferir se as chaves e o \cod{-{}-ref} são da mesma janela \\
 app: \cod{nao montei o pendrive} & pendrive solto, ou montado em outro lugar: \cod{umount} e tentar de novo \\
-app: \cod{pedi L = ... e a placa usou L = ...} & servidor da placa anterior ao $L$ escolhido: repetir o 1.4 \\
+app: \cod{fp/fst pediam L = ... e a placa usou L = ...} & servidor da placa anterior aos campos $f_p$/$f_{st}$: repetir o 1.4 \\
 app: \cod{FPGA sem o bitstream} ou \cod{sysid} & app aberto do lugar errado (ver o quadro do passo 5) ou placa sem o 1.4 \\
 app: \cod{L = ... mas o projeto padrão ...} & \cod{FIR\_FP\_HZ}/\cod{FIR\_FST\_HZ} do \cod{C/fir\_coef.h} diferentes do \cod{FP\_HZ}/\cod{FST\_HZ} do \cod{Python/fir\_window.py} \\
 \bottomrule

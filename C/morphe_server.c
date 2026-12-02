@@ -1201,12 +1201,13 @@ static int handle_soma(int sock, uint16_t dtype, uint32_t n_a, uint32_t n_b) {
  * da janela (fir_coef.c), filtra em blocos no fir_core.v, grava saida_filtrada_<janela>.wav e responde:
  *   n_out = amostras de y; extra = ligado << 24 | janela << 16 | L;
  *   payload = y em int32 Q15.16 big-endian.
- * n_h do pedido = L: 0 usa o L do projeto da janela; outro valor (impar, ate
- * 511) forca esse L, para comparar filtros com mais ou menos coeficientes.
+ * n_x e n_h do pedido = fp e fst em Hz (bordas da banda passante e da de
+ * rejeicao); 0 e 0 = o projeto (3000 e 3700). A placa calcula o L da janela
+ * para essa transicao (limitado a 511) e responde o L usado no extra.
  * O display mostra a fase (LEnd, PrOC, GrAv, FIn ou Erro). */
 #if !MORPHE_TEM_FIR
-static int handle_fir(int sock, uint32_t n_h) {
-    (void) n_h;
+static int handle_fir(int sock, uint32_t n_x, uint32_t n_h) {
+    (void) n_x; (void) n_h;
     LOG("FIR request recusado: servidor compilado sem o FIR");
     return send_error(sock, MORPHE_OP_FIR, MORPHE_STATUS_BAD_OPCODE,
                       "FIR: este servidor foi compilado sem o FIR (o hps_0.h nao tem "
@@ -1233,12 +1234,9 @@ static int pendrive_montar(char *erro, size_t n_erro) {
     return 1;
 }
 
-static int handle_fir(int sock, uint32_t n_h) {
-    LOG("FIR request (pendrive), L pedido = %u%s", n_h, n_h ? "" : " (o do projeto)");
-    if (n_h >= 0x10000) {   /* o extra da resposta leva o L em 16 bits */
-        LOG("  -> L invalido");
-        return send_error(sock, MORPHE_OP_FIR, MORPHE_STATUS_INTERNAL_ERROR, "FIR: L invalido");
-    }
+static int handle_fir(int sock, uint32_t n_x, uint32_t n_h) {
+    if (n_x || n_h) LOG("FIR request (pendrive), fp = %u Hz, fst = %u Hz", n_x, n_h);
+    else            LOG("FIR request (pendrive), especificacao do projeto");
 
     if (!fpga_preparada()) return recusar_sem_fpga(sock, MORPHE_OP_FIR, "FIR");
 
@@ -1252,15 +1250,16 @@ static int handle_fir(int sock, uint32_t n_h) {
     fir_resultado r;
     int ok = fir_processar(MORPHE_FIR_DIR "/" MORPHE_FIR_ENTRADA,
                            MORPHE_FIR_DIR "/" MORPHE_FIR_SAIDA,
-                           NULL, -1, (int) n_h, 1, &r, erro, sizeof erro);
+                           NULL, -1, (double) n_x, (double) n_h, 1, &r, erro, sizeof erro);
     sync();
     if (montei == 1 && system("umount " MORPHE_FIR_DIR) != 0) LOG("  umount falhou");
     if (ok < 0) {
         LOG("  -> FIR: %s", erro);
         return send_error(sock, MORPHE_OP_FIR, MORPHE_STATUS_INTERNAL_ERROR, erro);
     }
-    LOG("  janela %s, L = %d, %s, %u amostras, filtro em %.3f s",
-        FIR_JANELAS[r.janela], r.L, r.ligado ? "ligado" : "desligado", r.n, r.t_filtro);
+    LOG("  janela %s, fp = %.0f, fst = %.0f Hz, L = %d%s, %s, %u amostras, filtro em %.3f s",
+        FIR_JANELAS[r.janela], r.fp, r.fst, r.L, r.L_espec > r.L ? " (limitado)" : "",
+        r.ligado ? "ligado" : "desligado", r.n, r.t_filtro);
 
     uint8_t hdr[MORPHE_HEADER_SIZE];
     build_resp_header(hdr, MORPHE_OP_FIR, MORPHE_DTYPE_INT32, MORPHE_STATUS_OK, r.n);
@@ -1356,7 +1355,7 @@ static void serve_connection(int sock, const struct sockaddr_in *peer) {
         case MORPHE_OP_ADC:  handle_adc(sock, dtype, n_x, n_h, flags); break;
         case MORPHE_OP_ADC_CONTINUO: handle_adc_continuo(sock, dtype, n_x, n_h, flags); break;
         case MORPHE_OP_SOMA: handle_soma(sock, dtype, n_x, n_h); break;
-        case MORPHE_OP_FIR:  handle_fir(sock, n_h); break;
+        case MORPHE_OP_FIR:  handle_fir(sock, n_x, n_h); break;
         case MORPHE_OP_PING: handle_ping(sock); break;
         default:
             send_error(sock, opcode, MORPHE_STATUS_BAD_OPCODE, "opcode desconhecido");
