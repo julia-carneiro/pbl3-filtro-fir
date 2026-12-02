@@ -5,10 +5,11 @@
  *                  --ref /mnt/usb/saida_esperada_q1516_hamming.txt
  *
  * No PC (make fir_pendrive_pc), a mesma conta do fir_core.v em software:
- *   ./fir_pendrive_pc -j hamming -d ../fir/saida ../SinalRuidoso.wav saida.wav \
+ *   ./fir_pendrive_pc -j hamming ../SinalRuidoso.wav saida.wav \
  *                     --ref ../fir/saida/saida_esperada_q1516_hamming.txt
  *
- * -d: pasta dos coef_<janela>.hex (padrao: a pasta da entrada). */
+ * Os coeficientes sao calculados aqui (fir_coef.c), com o fs do WAV.
+ * -d: em vez disso, le os coef_<janela>.hex dessa pasta (os do projetar_fir.py). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,18 +53,10 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "argumento a mais: %s\n", argv[i]); return 2; }
     }
     if (!entrada || !saida || (!placa && janela < 0)) {
-        fprintf(stderr, "uso: %s [--placa] [-j retangular|hanning|hamming|blackman] [-d pasta_coef] "
+        fprintf(stderr, "uso: %s [--placa] [-j retangular|hanning|hamming|blackman] [-d pasta_coef_hex] "
                         "[--ref esperada.txt] entrada.wav saida.wav\n"
                         "     sem --placa, o -j e obrigatorio (nao ha chaves)\n", argv[0]);
         return 2;
-    }
-
-    char pasta[512];
-    if (!dir) {
-        const char *barra = strrchr(entrada, '/');
-        snprintf(pasta, sizeof pasta, "%.*s", barra ? (int)(barra - entrada) : 1,
-                 barra ? entrada : ".");
-        dir = pasta;
     }
 
     fir_resultado r;

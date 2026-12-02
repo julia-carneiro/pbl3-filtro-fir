@@ -1197,8 +1197,8 @@ static int handle_soma(int sock, uint16_t dtype, uint32_t n_a, uint32_t n_b) {
 
 /* FIR: o fluxo do problema, disparado pelo app. Sem payload no pedido: o
  * sinal esta no pendrive. O servidor monta o pendrive (se ainda nao estiver),
- * le as chaves (SW0 liga, SW2..1 a janela), le o WAV e o coef_<janela>.hex,
- * filtra em blocos no fir_core.v, grava saida_filtrada.wav e responde:
+ * le as chaves (SW0 liga, SW2..1 a janela), le o WAV, calcula os coeficientes
+ * da janela (fir_coef.c), filtra em blocos no fir_core.v, grava saida_filtrada.wav e responde:
  *   n_out = amostras de y; extra = ligado << 24 | janela << 16 | L;
  *   payload = y em int32 Q15.16 big-endian.
  * O display mostra a fase (LEnd, PrOC, GrAv, FIn ou Erro). */
@@ -1245,7 +1245,7 @@ static int handle_fir(int sock) {
     fir_resultado r;
     int ok = fir_processar(MORPHE_FIR_DIR "/" MORPHE_FIR_ENTRADA,
                            MORPHE_FIR_DIR "/" MORPHE_FIR_SAIDA,
-                           MORPHE_FIR_DIR, -1, 1, &r, erro, sizeof erro);
+                           NULL, -1, 1, &r, erro, sizeof erro);
     sync();
     if (montei == 1 && system("umount " MORPHE_FIR_DIR) != 0) LOG("  umount falhou");
     if (ok < 0) {

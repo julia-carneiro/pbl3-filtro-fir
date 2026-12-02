@@ -65,6 +65,7 @@ FONTES_SERVIDOR=(
     fir_bloco.c fir_bloco.h
     fir_wav.c fir_wav.h
     fir_fpga.c fir_fpga.h
+    fir_coef.c fir_coef.h
     fir_pendrive.c
 )
 

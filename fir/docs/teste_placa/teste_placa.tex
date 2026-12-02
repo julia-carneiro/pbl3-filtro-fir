@@ -43,7 +43,7 @@ anterior deu o resultado esperado. Nos comandos, trocar \cod{de1soc-02} e
 \toprule
 passo & o que prova \\
 \midrule
-0. Preparar & projeto baixado, coeficientes gerados, pendrive pronto \\
+0. Preparar & projeto baixado, pendrive pronto \\
 1. Gravar a placa & o bitstream novo sobe e o resto do Morphe (ADC, FFT) continua funcionando \\
 2. Teste do hardware & o \cod{fir\_core} faz a conta certa; memórias, start/done, chaves e display \\
 3. Pendrive & o Linux da placa enxerga o pendrive \\
@@ -60,27 +60,29 @@ git clone -b modulo-fir https://github.com/julia-carneiro/pbl3-filtro-fir.git
 cd pbl3-filtro-fir
 \end{lstlisting}
 
-\textbf{0.2.} Gerar os coeficientes e as saídas esperadas das 4 janelas (vão para
-\cod{fir/saida/}):
+\textbf{0.2.} Preparar o pendrive (FAT32): copiar o \cod{SinalRuidoso.wav} (está na raiz
+do clone) para a \textbf{raiz} dele. Os coeficientes não vão no pendrive: a placa (o HPS)
+calcula os da janela escolhida nas chaves, com o $f_s$ do WAV (\cod{C/fir\_coef.c}).
+
+\textbf{0.3.} \emph{Opcional, só para o \cod{-{}-ref} do passo 4:} gerar no PC as saídas
+esperadas das 4 janelas (vão para \cod{fir/saida/}). Precisa do \cod{numpy} e do
+\cod{matplotlib}; sem eles, o \cod{projetar\_fir.py} para em
+\cod{ModuleNotFoundError}, e eles se instalam num ambiente à parte:
 \begin{lstlisting}
+python3 -m venv ~/venv-fir && ~/venv-fir/bin/pip install numpy matplotlib
 cd fir
 for j in retangular hanning hamming blackman; do
-    python3 projetar_fir.py ../SinalRuidoso.wav --janela $j
+    ~/venv-fir/bin/python projetar_fir.py ../SinalRuidoso.wav --janela $j
 done
 cd ..
 \end{lstlisting}
-
-\textbf{0.3.} Preparar o pendrive (FAT32). Copiar para a \textbf{raiz} dele:
-\begin{lstlisting}
-SinalRuidoso.wav
-fir/saida/coef_*.hex                      (4 arquivos)
-fir/saida/saida_esperada_q1516_*.txt      (4 arquivos)
-\end{lstlisting}
+Copiar para a raiz do pendrive os 4 \cod{fir/saida/saida\_esperada\_q1516\_<janela>.txt}.
+Pulando o 0.3, o passo 4 roda sem \cod{-{}-ref} e a comparação bit a bit fica para o app
+(passo 5), que calcula a referência sozinho.
 
 \begin{esperado}
-Na raiz do pendrive: \cod{SinalRuidoso.wav}, \cod{coef\_retangular.hex},
-\cod{coef\_hanning.hex}, \cod{coef\_hamming.hex}, \cod{coef\_blackman.hex} e as 4
-\cod{saida\_esperada\_q1516\_<janela>.txt}.
+Na raiz do pendrive: o \cod{SinalRuidoso.wav} e, se fez o 0.3, os 4 \cod{.txt} das
+saídas esperadas.
 \end{esperado}
 
 \section*{1. Gravar a placa}
@@ -161,15 +163,15 @@ umount /mnt/usb
 \end{lstlisting}
 
 \begin{esperado}
-\cod{dmesg} com \cod{sda: sda1} (ou só \cod{sda}); o \cod{ls} lista os 9 arquivos do
-0.3, com o \cod{SinalRuidoso.wav} de 1\,411\,244 bytes.
+\cod{dmesg} com \cod{sda: sda1} (ou só \cod{sda}); o \cod{ls} lista o
+\cod{SinalRuidoso.wav} de 1\,411\,244 bytes (e os \cod{.txt} do 0.3, se fez).
 \end{esperado}
 
 \section*{4. Fluxo pela linha de comando}
 
 O \cod{fir\_pendrive} (compilado na placa pelo \cod{morphe-up.sh}) faz o fluxo do
-problema sem o app: lê as chaves, lê o WAV do pendrive, filtra na FPGA e grava o
-resultado no pendrive.
+problema sem o app: lê as chaves, lê o WAV do pendrive, calcula os coeficientes da
+janela, filtra na FPGA e grava o resultado no pendrive.
 
 \textbf{4.1.} Chaves: \textbf{SW0 para cima} (filtro ligado) e SW2..SW1 na janela:
 
@@ -207,6 +209,8 @@ umount /mnt/usb
 \textbf{4.3.} Repetir o 4.2 com as outras janelas, trocando as chaves \textbf{e} o fim
 do nome no \cod{-{}-ref}: \cod{\_retangular.txt}, \cod{\_hanning.txt} ou \cod{\_blackman.txt}.
 Com SW0 para baixo, o filtro desliga: a saída é a própria entrada (sem \cod{-{}-ref}).
+Sem os \cod{.txt} do 0.3, rodar sem o \cod{-{}-ref}: o terminal mostra a janela e o $L$ da
+tabela do 4.1, e o bit a bit se confere no passo 5.
 
 \section*{5. Fluxo pelo app do Morphe}
 
@@ -257,16 +261,15 @@ $y$ todo zero (passo 2) & \cod{./devmem 0xC0058000} na placa tem de dar \cod{0x0
 $y$ errado, mas não zero & salvar toda a saída do script e mandar para a Júlia \\
 terminal congelou & barramento travado: desligar e ligar a placa, repetir o 1.4 \\
 pendrive não aparece no \cod{dmesg} & outro pendrive (FAT32) ou a outra porta USB \\
-\cod{nao li os coeficientes} & falta o \cod{coef\_<janela>.hex} na raiz do pendrive (passo 0.3) \\
+\cod{nao calculei os coeficientes} & o WAV não é o \cod{SinalRuidoso.wav} (outro $f_s$ deu $L > 512$) \\
 \cod{-> IGUAL BIT A BIT} não aparece (passo 4) & conferir se as chaves e o \cod{-{}-ref} são da mesma janela \\
 app: \cod{nao montei o pendrive} & pendrive solto, ou montado em outro lugar: \cod{umount} e tentar de novo \\
 app: \cod{FPGA sem o bitstream} ou \cod{sysid} & app aberto do lugar errado (ver o quadro do passo 5) ou placa sem o 1.4 \\
-app: \cod{L = ... mas o projeto padrão ...} & os \cod{coef\_*.hex} do pendrive foram gerados com outro \cod{-{}-fp/-{}-fst} \\
+app: \cod{L = ... mas o projeto padrão ...} & \cod{FIR\_FP\_HZ}/\cod{FIR\_FST\_HZ} do \cod{C/fir\_coef.h} diferentes do \cod{FP\_HZ}/\cod{FST\_HZ} do \cod{Python/fir\_window.py} \\
 \bottomrule
 \end{tabularx}
 
-
-ewpage
+\newpage
 \section*{Arquivos importantes}
 
 No repositório:
@@ -283,12 +286,13 @@ caminho & o que é \\
 \cod{C/morphe\_server.c}         & o servidor do Morphe; o pedido do app cai no \cod{handle\_fir} \\
 \cod{C/fir\_arquivo.c}           & o fluxo: chaves $\to$ WAV $\to$ blocos $\to$ WAV, com o status no display \\
 \cod{C/fir\_fpga.c}              & o acesso à FPGA: \cod{fir\_h}, \cod{fir\_x}, \cod{fir\_y}, start/done, chaves, status \\
+\cod{C/fir\_coef.c}             & os coeficientes da janela, calculados no HPS (iguais aos do \cod{projetar\_fir.py}) \\
 \cod{C/fir\_bloco.c}, \cod{C/fir\_wav.c} & os blocos com histórico (overlap-save) e a leitura/gravação do WAV \\
 \cod{C/fir\_pendrive.c}          & o fluxo pela linha de comando (passo 4) \\
 \cod{C/morphe\_config.h}         & \cod{MORPHE\_FIR\_N\_MAX} e os caminhos do pendrive (\cod{/mnt/usb}, ...) \\
 \cod{Python/fir\_window.py}      & a janela FIR do app (passo 5) \\
 \cod{fir/docs/teste\_placa/teste\_fir.sh} & o script do passo 2 \\
-\cod{fir/projetar\_fir.py}       & os coeficientes e a saída esperada (passo 0.2) \\
+\cod{fir/projetar\_fir.py}       & o projeto do filtro no PC e a saída esperada (passo 0.3) \\
 \bottomrule
 \end{tabularx}
 

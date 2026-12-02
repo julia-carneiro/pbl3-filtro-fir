@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "fir_bloco.h"
+#include "fir_coef.h"
 #include "fir_wav.h"
 #ifndef SEM_FPGA
 #include "fir_fpga.h"
@@ -76,11 +77,18 @@ int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
     status(ST_PROCESSANDO);
     if (r->ligado) {
         static int32_t h[FIR_H_MAX];
-        char coef[512];
-        snprintf(coef, sizeof coef, "%s/coef_%s.hex", coef_dir, FIR_JANELAS[r->janela]);
-        r->L = fir_ler_coef(coef, h, FIR_H_MAX);
+        if (coef_dir) {
+            char coef[512];
+            snprintf(coef, sizeof coef, "%s/coef_%s.hex", coef_dir, FIR_JANELAS[r->janela]);
+            r->L = fir_ler_coef(coef, h, FIR_H_MAX);
+            if (r->L < 0) snprintf(erro, n_erro, "nao li os coeficientes %s", coef);
+        } else {
+            /* o caminho normal: o HPS projeta o filtro da janela das chaves */
+            r->L = fir_coef_projetar(r->janela, w.fs, FIR_FP_HZ, FIR_FST_HZ, h, FIR_H_MAX);
+            if (r->L < 0) snprintf(erro, n_erro, "nao calculei os coeficientes da janela %s "
+                                   "(fs = %u Hz: L passa de %d)", FIR_JANELAS[r->janela], w.fs, FIR_H_MAX);
+        }
         if (r->L < 0) {
-            snprintf(erro, n_erro, "nao li os coeficientes %s", coef);
             r->L = 0;
             free(x);
             fir_wav_liberar(&w);

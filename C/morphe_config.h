@@ -84,8 +84,8 @@
 #define MORPHE_FIR_N_MAX        4096
 
 /* O pendrive do OP_FIR: o servidor monta MORPHE_FIR_DISPOSITIVO em
- * MORPHE_FIR_DIR (se ainda nao estiver montado), le a entrada e os
- * coef_<janela>.hex de la e grava a saida no mesmo lugar. */
+ * MORPHE_FIR_DIR (se ainda nao estiver montado), le a entrada de la e grava
+ * a saida no mesmo lugar. Os coeficientes sao calculados no HPS (fir_coef.c). */
 #define MORPHE_FIR_DISPOSITIVO  "/dev/sda1"
 #define MORPHE_FIR_DIR          "/mnt/usb"
 #define MORPHE_FIR_ENTRADA      "SinalRuidoso.wav"

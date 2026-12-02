@@ -15,8 +15,17 @@ cd fir
 python projetar_fir.py ../SinalRuidoso.wav --janela hamming
 ```
 
-Gera `saida/coef_<janela>.hex` e os vetores em `sim/vetores/`. As janelas são
-`retangular`, `hanning`, `hamming` e `blackman`.
+Gera `saida/coef_<janela>.hex`, a saída esperada `saida/saida_esperada_q1516_<janela>.txt`
+e os vetores em `sim/vetores/`. As janelas são `retangular`, `hanning`, `hamming` e
+`blackman`. Precisa de `numpy` e `matplotlib`.
+
+Na placa, os coeficientes não vêm destes arquivos: o HPS calcula os da janela das chaves
+(`C/fir_coef.c`, a mesma conta do `fir_comum.py`). Para conferir que os dois dão o mesmo
+Q15.16, bit a bit:
+
+```bash
+cd C && make teste_coef && ./teste_coef ../fir/saida
+```
 
 ## Simular no ModelSim
 

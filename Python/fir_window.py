@@ -3,7 +3,8 @@ fir_window.py -- janela do FIR: o fluxo do Problema 03 disparado pelo app.
 
 O botao manda o pedido FIR (sem payload). Na placa, o servidor le o
 SinalRuidoso.wav do pendrive, escolhe a janela pelas chaves (SW0 liga, SW2..SW1
-a janela), filtra em blocos no fir_core.v, grava o saida_filtrada.wav no
+a janela), calcula os coeficientes no HPS (C/fir_coef.c), filtra em blocos no
+fir_core.v, grava o saida_filtrada.wav no
 pendrive e devolve o y em Q15.16.
 
 Aqui, com o mesmo WAV aberto no PC, a janela calcula a referencia com a mesma
@@ -38,8 +39,8 @@ sys.path.insert(0, os.path.join(_RAIZ, "fir"))
 from fir_comum import (comprimento, filtrar_q1516, ler_wav, passa_baixas,  # noqa: E402
                        para_q1516, de_q1516, welch)
 
-# A especificacao com que os coef_*.hex do pendrive foram gerados (os padroes
-# do projetar_fir.py). Outra especificacao -> a referencia muda junto.
+# A especificacao do filtro: a mesma do C/fir_coef.h (FIR_FP_HZ, FIR_FST_HZ)
+# e os padroes do projetar_fir.py. Mudar aqui exige mudar la tambem.
 FP_HZ = 3000.0
 FST_HZ = 3700.0
 
@@ -104,7 +105,7 @@ class FirWindow(tk.Toplevel):
 
     def _build_sidebar(self, parent):
         placa = self._card(parent, "Na placa")
-        self._hint(placa, "No pendrive: SinalRuidoso.wav e os coef_<janela>.hex.\n"
+        self._hint(placa, "No pendrive: SinalRuidoso.wav. A placa calcula os coeficientes.\n"
                           "SW0 liga o filtro. SW2..SW1 escolhem a janela:\n"
                           "00 retangular · 01 hanning · 10 hamming · 11 blackman.\n"
                           "A placa grava saida_filtrada.wav no pendrive.")
@@ -229,8 +230,8 @@ class FirWindow(tk.Toplevel):
 
         if info["ligado"] and info["L"] != N:
             self.status.set(f"ATENÇÃO: a placa usou L = {info['L']}, mas o projeto padrão da janela "
-                            f"{info['janela']} tem L = {N}: os coef_*.hex do pendrive são de outra "
-                            "especificação.")
+                            f"{info['janela']} tem L = {N}: o fp/fst do C/fir_coef.h e o daqui "
+                            "não são os mesmos.")
         elif iguais == y_q.size:
             self.status.set(f"OK: {filtro}. A saída da placa é igual, bit a bit, à referência do "
                             "Python. saida_filtrada.wav gravado no pendrive.")

@@ -16,7 +16,8 @@ typedef struct {
     double   t_filtro;    /* segundos so no filtro */
 } fir_resultado;
 
-/* janela = -1: pelas chaves (so com placa = 1). Os coeficientes sao
+/* janela = -1: pelas chaves (so com placa = 1). coef_dir = NULL: os
+ * coeficientes sao calculados aqui (fir_coef.c, com o fs do WAV); senao vem de
  * <coef_dir>/coef_<janela>.hex. Com placa = 1 o status vai para o display. */
 int fir_processar(const char *entrada, const char *saida, const char *coef_dir,
                   int janela, int placa, fir_resultado *r, char *erro, int n_erro);
