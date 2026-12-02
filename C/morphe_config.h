@@ -76,7 +76,12 @@
  * memorias soma_a, soma_b e soma_y tem 1024 palavras de 32 bits cada. */
 #define MORPHE_SOMA_N_MAX       1024
 
-#define MORPHE_FIR_N_MAX       1024   //trocar depois se necessário
+/* ---- FIR (fir_core.v) --------------------------------------------------- */
+
+/* Tamanho das memorias fir_x e fir_y: 4096 palavras (FIR_X_ADDR_BITS = 12
+ * no ghrd_top.v). Cada bloco leva L-1 amostras de historico, entao cabem
+ * ate MORPHE_FIR_N_MAX - (L-1) saidas por bloco. */
+#define MORPHE_FIR_N_MAX        4096
 
 /* ---- Rede -------------------------------------------------------------- */
 

@@ -50,9 +50,9 @@ module soc_system_mm_interconnect_0_router_006_default_decode
                DEFAULT_DESTID = 1 
    )
   (output [108 - 104 : 0] default_destination_id,
-   output [19-1 : 0] default_wr_channel,
-   output [19-1 : 0] default_rd_channel,
-   output [19-1 : 0] default_src_channel
+   output [28-1 : 0] default_wr_channel,
+   output [28-1 : 0] default_rd_channel,
+   output [28-1 : 0] default_src_channel
   );
 
   assign default_destination_id = 
@@ -63,7 +63,7 @@ module soc_system_mm_interconnect_0_router_006_default_decode
       assign default_src_channel = '0;
     end
     else begin : default_channel_assignment
-      assign default_src_channel = 19'b1 << DEFAULT_CHANNEL;
+      assign default_src_channel = 28'b1 << DEFAULT_CHANNEL;
     end
   endgenerate
 
@@ -73,8 +73,8 @@ module soc_system_mm_interconnect_0_router_006_default_decode
       assign default_rd_channel = '0;
     end
     else begin : default_rw_channel_assignment
-      assign default_wr_channel = 19'b1 << DEFAULT_WR_CHANNEL;
-      assign default_rd_channel = 19'b1 << DEFAULT_RD_CHANNEL;
+      assign default_wr_channel = 28'b1 << DEFAULT_WR_CHANNEL;
+      assign default_rd_channel = 28'b1 << DEFAULT_RD_CHANNEL;
     end
   endgenerate
 
@@ -103,7 +103,7 @@ module soc_system_mm_interconnect_0_router_006
     // -------------------
     output                          src_valid,
     output reg [133-1    : 0] src_data,
-    output reg [19-1 : 0] src_channel,
+    output reg [28-1 : 0] src_channel,
     output                          src_startofpacket,
     output                          src_endofpacket,
     input                           src_ready
@@ -119,7 +119,7 @@ module soc_system_mm_interconnect_0_router_006
     localparam PKT_PROTECTION_H = 123;
     localparam PKT_PROTECTION_L = 121;
     localparam ST_DATA_W = 133;
-    localparam ST_CHANNEL_W = 19;
+    localparam ST_CHANNEL_W = 28;
     localparam DECODER_TYPE = 1;
 
     localparam PKT_TRANS_WRITE = 70;
@@ -158,8 +158,8 @@ module soc_system_mm_interconnect_0_router_006
     assign src_valid         = sink_valid;
     assign src_startofpacket = sink_startofpacket;
     assign src_endofpacket   = sink_endofpacket;
-    wire [19-1 : 0] default_rd_channel;
-    wire [19-1 : 0] default_wr_channel;
+    wire [28-1 : 0] default_rd_channel;
+    wire [28-1 : 0] default_wr_channel;
 
 
 
@@ -193,11 +193,11 @@ module soc_system_mm_interconnect_0_router_006
 
 
         if (destid == 1  && write_transaction) begin
-            src_channel = 19'b01;
+            src_channel = 28'b01;
         end
 
         if (destid == 1  && read_transaction) begin
-            src_channel = 19'b10;
+            src_channel = 28'b10;
         end
 
 

@@ -248,7 +248,8 @@ localparam FFT_ADDRESS_WIDTH    = 10;
 // --- ADC (captura do LTC2308 a fs fixa, adc_captura.v) ---
 localparam ADC_ADDR_WIDTH = 15;         // 32768 amostras na RAM adc_buf
 localparam ADC_DIV_MIN    = 250;        // 50 MHz / 250 = 200 kHz, a fs maxima
-
+localparam FIR_X_ADDR_BITS = 12;
+localparam FIR_H_ADDR_BITS = 9;
 
 /* -------------------------------------------------------------------------------------------
  * 2. FFT PERIPHERAL SIGNALS
@@ -323,6 +324,30 @@ wire [3:0]                        adc_buf_byteenable = 4'b1111;
 assign adc_buf_chipselect = 1'b1;
 assign adc_buf_clken      = 1'b1;
 
+/* -------------------------------------------------------------------------------------------
+ * 4. FIR PERIPHERAL SIGNALS
+ * ------------------------------------------------------------------------------------------- */
+// --- PIOs ---
+wire                        fir_start;
+wire                        fir_done;
+wire [15:0]                 fir_n_taps;
+wire [15:0]                 fir_n_out;
+wire [2:0]                  fir_estado;
+wire [3:0]                  fir_status;
+
+// --- fir_x e fir_h ---
+// o HPS escreve, o FIR so le 
+wire [FIR_X_ADDR_BITS-1:0]  fir_x_address;
+wire [31:0]                 fir_x_readdata;
+wire [FIR_H_ADDR_BITS-1:0]  fir_h_address;
+wire [31:0]                 fir_h_readdata;
+
+// --- fir_y ---
+// o FIR escreve, o HPS le
+wire [FIR_X_ADDR_BITS-1:0]  fir_y_address;
+wire [31:0]                 fir_y_writedata;
+wire                        fir_y_write;
+
 
 /* ===========================================================================================
  * ===========================================================================================
@@ -368,23 +393,72 @@ adc_captura #(
     .ram_clken      ()
 );
 
+// Filtro FIR sobre o bloco em fir_x, coeficientes em fir_h,
+// saida em fir_y; o HPS escreve n_taps (L) e n_out e da o start.
+fir_core #(
+    .X_ADDR_BITS (FIR_X_ADDR_BITS),
+    .H_ADDR_BITS (FIR_H_ADDR_BITS),
+    .MEM_LATENCY (1)
+) fir_inst (
+    .clk         (CLOCK_50),
+    .reset_n     (hps_fpga_reset_n),
+
+    // PIOs de controle
+    .start       (fir_start),
+    .done        (fir_done),
+    .n_taps      (fir_n_taps[FIR_H_ADDR_BITS:0]),
+    .n_out       (fir_n_out[FIR_X_ADDR_BITS:0]),
+
+    // RAMs (porta s1, do lado da FPGA)
+    .x_address   (fir_x_address),
+    .x_readdata  (fir_x_readdata),
+    .h_address   (fir_h_address),
+    .h_readdata  (fir_h_readdata),
+    .y_address   (fir_y_address),
+    .y_writedata (fir_y_writedata),
+    .y_write     (fir_y_write),
+
+    .estado      (fir_estado)
+);
+
 // I2C do codec de audio (nao usado nesta versao) em alta impedancia: sem
 // driver, o Quartus prende FPGA_I2C_SCLK em GND, e um SCL preso em 0 deixa o
 // barramento morto se o multiplexador (HPS_I2C_CONTROL) virar para a FPGA.
 assign FPGA_I2C_SCLK = 1'bz;
 assign FPGA_I2C_SDAT = 1'bz;
 
-// Displays de 7 segmentos apagados (ativos em 0).
-assign HEX0 = 7'h7F;
-assign HEX1 = 7'h7F;
-assign HEX2 = 7'h7F;
-assign HEX3 = 7'h7F;
-assign HEX4 = 7'h7F;
-assign HEX5 = 7'h7F;
+// Status do FIR escrito pelo HPS (fir_status).
+// Segmentos ativos em 0, {g,f,e,d,c,b,a}.
+localparam [6:0] SEG_L = 7'b1000111, SEG_E = 7'b0000110, SEG_n = 7'b0101011,
+                 SEG_d = 7'b0100001, SEG_P = 7'b0001100, SEG_r = 7'b0101111,
+                 SEG_O = 7'b1000000, SEG_C = 7'b1000110, SEG_G = 7'b1000010,
+                 SEG_A = 7'b0001000, SEG_v = 7'b1100011, SEG_o = 7'b0100011,
+                 SEG_F = 7'b0001110, SEG_I = 7'b1111001, SEG_h = 7'b0111111,
+                 SEG_X = 7'b1111111;
+
+reg [27:0] fir_palavra;   // {HEX3, HEX2, HEX1, HEX0}
+always @(*) begin
+    case (fir_status)
+        4'd1:    fir_palavra = {SEG_L, SEG_E, SEG_n, SEG_d};   // Lendo
+        4'd2:    fir_palavra = {SEG_P, SEG_r, SEG_O, SEG_C};   // Processando
+        4'd3:    fir_palavra = {SEG_G, SEG_r, SEG_A, SEG_v};   // Gravando
+        4'd4:    fir_palavra = {SEG_E, SEG_r, SEG_r, SEG_o};   // Erro
+        4'd5:    fir_palavra = {SEG_F, SEG_I, SEG_n, SEG_X};   // Fim
+        default: fir_palavra = {SEG_h, SEG_h, SEG_h, SEG_h};   // parado
+    endcase
+end
+
+assign {HEX3, HEX2, HEX1, HEX0} = fir_palavra;
+assign HEX4 = SEG_X;
+assign HEX5 = SEG_X;
 
 wire [3:0] fft_debug_state;
 assign LEDR[3:0] = fft_debug_state;
-assign LEDR[9:4] = 6'b0;
+
+assign LEDR[6:4] = fir_estado;
+assign LEDR[7]   = fir_done;
+assign LEDR[8]   = fir_start;
+assign LEDR[9]   = SW[0];
 
 // ===========================================================================================
 // INSTANTIATION: FFT Wrapper
@@ -508,7 +582,39 @@ soc_system u0 (
     .adc_buf_writedata       (adc_buf_writedata),
     .adc_buf_byteenable      (adc_buf_byteenable),
 
+	 // ======================================================
+    // FIR
+    // ======================================================
+    .fir_start_export        (fir_start),
+    .fir_done_export         (fir_done),
+    .fir_n_taps_export       (fir_n_taps),
+    .fir_n_out_export        (fir_n_out),
+	 .fir_sw_export           (SW),
+    .fir_status_export       (fir_status),
 
+    .fir_x_address           (fir_x_address),
+    .fir_x_clken             (1'b1),
+    .fir_x_chipselect        (1'b1),
+    .fir_x_write             (1'b0),
+    .fir_x_readdata          (fir_x_readdata),
+    .fir_x_writedata         (32'd0),
+    .fir_x_byteenable        (4'b1111),
+
+    .fir_h_address           (fir_h_address),
+    .fir_h_clken             (1'b1),
+    .fir_h_chipselect        (1'b1),
+    .fir_h_write             (1'b0),
+    .fir_h_readdata          (fir_h_readdata),
+    .fir_h_writedata         (32'd0),
+    .fir_h_byteenable        (4'b1111),
+
+    .fir_y_address           (fir_y_address),
+    .fir_y_clken             (1'b1),
+    .fir_y_chipselect        (1'b1),
+    .fir_y_write             (fir_y_write),
+    .fir_y_readdata          (),
+    .fir_y_writedata         (fir_y_writedata),
+    .fir_y_byteenable        (4'b1111),
     
     // =======================================================================================
     //  STANDARD HPS/GHRD SIGNALS

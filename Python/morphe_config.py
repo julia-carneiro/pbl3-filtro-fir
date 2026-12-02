@@ -42,7 +42,9 @@ ADC_LSB_V: float = 4.096 / 4096
 # Espelho do MORPHE_SOMA_N_MAX do morphe_config.h.
 SOMA_N_MAX: int = 1024
 
-FIR_N_MAX: int = 1024
+# ---- FIR (fir_core.v) -----------------------------------------------------
+# Tamanho das memorias fir_x e fir_y. Espelho do MORPHE_FIR_N_MAX do morphe_config.h.
+FIR_N_MAX: int = 4096
 
 # ---- Rede ----------------------------------------------------------------
 

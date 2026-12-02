@@ -50,9 +50,9 @@ module soc_system_mm_interconnect_0_router_default_decode
                DEFAULT_DESTID = 0 
    )
   (output [144 - 140 : 0] default_destination_id,
-   output [19-1 : 0] default_wr_channel,
-   output [19-1 : 0] default_rd_channel,
-   output [19-1 : 0] default_src_channel
+   output [28-1 : 0] default_wr_channel,
+   output [28-1 : 0] default_rd_channel,
+   output [28-1 : 0] default_src_channel
   );
 
   assign default_destination_id = 
@@ -63,7 +63,7 @@ module soc_system_mm_interconnect_0_router_default_decode
       assign default_src_channel = '0;
     end
     else begin : default_channel_assignment
-      assign default_src_channel = 19'b1 << DEFAULT_CHANNEL;
+      assign default_src_channel = 28'b1 << DEFAULT_CHANNEL;
     end
   endgenerate
 
@@ -73,8 +73,8 @@ module soc_system_mm_interconnect_0_router_default_decode
       assign default_rd_channel = '0;
     end
     else begin : default_rw_channel_assignment
-      assign default_wr_channel = 19'b1 << DEFAULT_WR_CHANNEL;
-      assign default_rd_channel = 19'b1 << DEFAULT_RD_CHANNEL;
+      assign default_wr_channel = 28'b1 << DEFAULT_WR_CHANNEL;
+      assign default_rd_channel = 28'b1 << DEFAULT_RD_CHANNEL;
     end
   endgenerate
 
@@ -103,7 +103,7 @@ module soc_system_mm_interconnect_0_router
     // -------------------
     output                          src_valid,
     output reg [169-1    : 0] src_data,
-    output reg [19-1 : 0] src_channel,
+    output reg [28-1 : 0] src_channel,
     output                          src_startofpacket,
     output                          src_endofpacket,
     input                           src_ready
@@ -119,7 +119,7 @@ module soc_system_mm_interconnect_0_router
     localparam PKT_PROTECTION_H = 159;
     localparam PKT_PROTECTION_L = 157;
     localparam ST_DATA_W = 169;
-    localparam ST_CHANNEL_W = 19;
+    localparam ST_CHANNEL_W = 28;
     localparam DECODER_TYPE = 0;
 
     localparam PKT_TRANS_WRITE = 106;
@@ -140,12 +140,15 @@ module soc_system_mm_interconnect_0_router
     localparam PAD3 = log2ceil(64'h1b000 - 64'h1a000); 
     localparam PAD4 = log2ceil(64'h1c000 - 64'h1b000); 
     localparam PAD5 = log2ceil(64'h40000 - 64'h20000); 
+    localparam PAD6 = log2ceil(64'h54000 - 64'h50000); 
+    localparam PAD7 = log2ceil(64'h58000 - 64'h54000); 
+    localparam PAD8 = log2ceil(64'h58800 - 64'h58000); 
     // -------------------------------------------------------
     // Work out which address bits are significant based on the
     // address range of the slaves. If the required width is too
     // large or too small, we use the address field width instead.
     // -------------------------------------------------------
-    localparam ADDR_RANGE = 64'h40000;
+    localparam ADDR_RANGE = 64'h58800;
     localparam RANGE_ADDR_WIDTH = log2ceil(ADDR_RANGE);
     localparam OPTIMIZED_ADDR_H = (RANGE_ADDR_WIDTH > PKT_ADDR_W) ||
                                   (RANGE_ADDR_WIDTH == 0) ?
@@ -169,7 +172,7 @@ module soc_system_mm_interconnect_0_router
     assign src_startofpacket = sink_startofpacket;
     assign src_endofpacket   = sink_endofpacket;
     wire [PKT_DEST_ID_W-1:0] default_destid;
-    wire [19-1 : 0] default_src_channel;
+    wire [28-1 : 0] default_src_channel;
 
 
 
@@ -194,39 +197,57 @@ module soc_system_mm_interconnect_0_router
         // --------------------------------------------------
 
     // ( 0x0 .. 0x10000 )
-    if ( {address[RG:PAD0],{PAD0{1'b0}}} == 18'h0   ) begin
-            src_channel = 19'b000001;
-            src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 17;
+    if ( {address[RG:PAD0],{PAD0{1'b0}}} == 19'h0   ) begin
+            src_channel = 28'b000000001;
+            src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 26;
     end
 
     // ( 0x18000 .. 0x19000 )
-    if ( {address[RG:PAD1],{PAD1{1'b0}}} == 18'h18000   ) begin
-            src_channel = 19'b010000;
+    if ( {address[RG:PAD1],{PAD1{1'b0}}} == 19'h18000   ) begin
+            src_channel = 28'b000010000;
             src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 14;
     end
 
     // ( 0x19000 .. 0x1a000 )
-    if ( {address[RG:PAD2],{PAD2{1'b0}}} == 18'h19000   ) begin
-            src_channel = 19'b001000;
+    if ( {address[RG:PAD2],{PAD2{1'b0}}} == 19'h19000   ) begin
+            src_channel = 28'b000001000;
             src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 13;
     end
 
     // ( 0x1a000 .. 0x1b000 )
-    if ( {address[RG:PAD3],{PAD3{1'b0}}} == 18'h1a000   ) begin
-            src_channel = 19'b000100;
+    if ( {address[RG:PAD3],{PAD3{1'b0}}} == 19'h1a000   ) begin
+            src_channel = 28'b000000100;
             src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 12;
     end
 
     // ( 0x1b000 .. 0x1c000 )
-    if ( {address[RG:PAD4],{PAD4{1'b0}}} == 18'h1b000   ) begin
-            src_channel = 19'b000010;
+    if ( {address[RG:PAD4],{PAD4{1'b0}}} == 19'h1b000   ) begin
+            src_channel = 28'b000000010;
             src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 11;
     end
 
     // ( 0x20000 .. 0x40000 )
-    if ( {address[RG:PAD5],{PAD5{1'b0}}} == 18'h20000   ) begin
-            src_channel = 19'b100000;
+    if ( {address[RG:PAD5],{PAD5{1'b0}}} == 19'h20000   ) begin
+            src_channel = 28'b000100000;
             src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 0;
+    end
+
+    // ( 0x50000 .. 0x54000 )
+    if ( {address[RG:PAD6],{PAD6{1'b0}}} == 19'h50000   ) begin
+            src_channel = 28'b001000000;
+            src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 22;
+    end
+
+    // ( 0x54000 .. 0x58000 )
+    if ( {address[RG:PAD7],{PAD7{1'b0}}} == 19'h54000   ) begin
+            src_channel = 28'b010000000;
+            src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 23;
+    end
+
+    // ( 0x58000 .. 0x58800 )
+    if ( {address[RG:PAD8],{PAD8{1'b0}}} == 19'h58000   ) begin
+            src_channel = 28'b100000000;
+            src_data[PKT_DEST_ID_H:PKT_DEST_ID_L] = 16;
     end
 
 end
